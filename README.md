@@ -1,3 +1,5 @@
+<img src="docs/icon.png" alt="Macbak 앱 아이콘. 사용량만큼 칠한 링을 수영 튜브처럼 낀 찹쌀떡 캐릭터" width="128">
+
 # Macbak
 
 <picture>
