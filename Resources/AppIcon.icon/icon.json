@@ -1,0 +1,123 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "solid": "srgb:0.16471,0.16471,0.20000,1.00000"
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "solid": "srgb:0.11373,0.11765,0.14510,1.00000"
+      }
+    }
+  ],
+  "groups": [
+    {
+      "layers": [
+        {
+          "fill": {
+            "solid": "srgb:0.16471,0.16471,0.20000,1.00000"
+          },
+          "glass": true,
+          "image-name": "eyes.svg",
+          "name": "eyes"
+        }
+      ],
+      "name": "dot",
+      "shadow": {
+        "kind": "none",
+        "opacity": 0.5
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "fill": {
+            "solid": "srgb:0.90980,0.26275,0.30980,1.00000"
+          },
+          "glass": true,
+          "image-name": "tube0-front.svg",
+          "name": "tube0-front"
+        },
+        {
+          "fill": {
+            "solid": "srgb:0.38824,0.19608,0.23137,1.00000"
+          },
+          "glass": true,
+          "image-name": "tube1-front.svg",
+          "name": "tube1-front"
+        }
+      ],
+      "name": "front",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "fill": {
+            "solid": "srgb:0.96471,0.93725,0.90196,1.00000"
+          },
+          "glass": true,
+          "image-name": "body.svg",
+          "name": "body"
+        }
+      ],
+      "name": "main",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "fill": {
+            "solid": "srgb:0.38824,0.19608,0.23137,1.00000"
+          },
+          "glass": true,
+          "image-name": "tube1-back.svg",
+          "name": "tube1-back"
+        },
+        {
+          "fill": {
+            "solid": "srgb:0.90980,0.26275,0.30980,1.00000"
+          },
+          "glass": true,
+          "image-name": "tube2-back.svg",
+          "name": "tube2-back"
+        }
+      ],
+      "name": "back",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "specular": false,
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": "shared"
+  }
+}

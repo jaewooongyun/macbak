@@ -45,6 +45,8 @@ cat > "$PLIST" <<'PLIST'
 <key>CFBundleDevelopmentRegion</key><string>ko</string>
 <key>CFBundleLocalizations</key><array><string>ko</string></array>
 <key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
+<key>CFBundleIconName</key><string>AppIcon</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
 <key>NSHighResolutionCapable</key><true/>
@@ -54,6 +56,17 @@ PLIST
 pb() { /usr/libexec/PlistBuddy -c "$1" "$PLIST"; }
 pb "Add :CFBundleShortVersionString string $VERSION"
 pb "Add :CFBundleVersion string $BUILD"
+
+# The icon, from the Icon Composer file. Assets.car holds the layered icon macOS 26 draws and flat images up to 1024 px
+# for macOS 14 and 15 (CFBundleIconName); AppIcon.icns, at most 256 px, is for whatever reads only CFBundleIconFile.
+RES="$APP/Contents/Resources"
+ICON_PLIST="$(mktemp)"
+mkdir -p "$RES"
+xcrun actool Resources/AppIcon.icon --compile "$RES" --platform macosx --minimum-deployment-target 14.0 \
+    --app-icon AppIcon --output-partial-info-plist "$ICON_PLIST" >/dev/null
+rm -f "$ICON_PLIST"
+# actool exits 0 even when it compiles nothing, as for a missing or broken icon file.
+[ -f "$RES/Assets.car" ] && [ -f "$RES/AppIcon.icns" ] || { echo "actool did not compile Resources/AppIcon.icon" >&2; exit 1; }
 
 SIGN_ID="${MACBAK_SIGN_IDENTITY:-$RELEASE_CERT}"
 if security find-identity -p codesigning | grep -F -e "$SIGN_ID" >/dev/null; then
