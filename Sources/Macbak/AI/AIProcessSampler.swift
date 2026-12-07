@@ -76,12 +76,38 @@ extension ProcessRule {
 /// - Important: Nothing after the script is read; later arguments can hold secrets such as tokens.
 enum ProcessArguments {
     static func read(_ pid: pid_t) -> (argv0: String?, script: String?) {
+        procargs(pid).map(parse) ?? (nil, nil)
+    }
+
+    /// Where the process was started from, read the way its live path reads: absolute with links resolved, so a command
+    /// linked into an app still belongs to the app. It outlives an update that replaced the file there, after which
+    /// `proc_pidpath` fails (ESRCH) though the process still runs. Nil when started by a relative path or nothing is there.
+    /// - Note: The kernel keeps the start path in the process's own memory, which the process can rewrite; tools run on
+    ///   node are already told by arguments read from there.
+    static func startPath(_ pid: pid_t) -> String? {
+        procargs(pid).flatMap(executable(in:)).flatMap(resolved)
+    }
+
+    static func resolved(_ path: String) -> String? {
+        guard path.hasPrefix("/"), let real = realpath(path, nil) else { return nil }
+        defer { free(real) }
+        return String(cString: real)
+    }
+
+    static func executable(in buffer: ArraySlice<UInt8>) -> String? {
+        let start = buffer.startIndex + MemoryLayout<Int32>.size
+        guard start < buffer.endIndex else { return nil }
+        let end = buffer[start...].firstIndex(of: 0) ?? buffer.endIndex
+        return end > start ? String(decoding: buffer[start..<end], as: UTF8.self) : nil
+    }
+
+    private static func procargs(_ pid: pid_t) -> ArraySlice<UInt8>? {
         var mib = [CTL_KERN, KERN_PROCARGS2, pid]
         var size = 0
-        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 0 else { return (nil, nil) }
+        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 0 else { return nil }
         var buffer = [UInt8](repeating: 0, count: size)
-        guard sysctl(&mib, 3, &buffer, &size, nil, 0) == 0 else { return (nil, nil) }
-        return parse(buffer.prefix(size))
+        guard sysctl(&mib, 3, &buffer, &size, nil, 0) == 0 else { return nil }
+        return buffer.prefix(size)
     }
 
     /// `KERN_PROCARGS2` layout: argc (Int32), executable path, NUL padding, then argc NUL-terminated arguments.
@@ -149,8 +175,12 @@ enum AIProcessSampler {
         for pid in pids.prefix(max(count, 0)) where pid > 0 {
             var facts = ProcessFacts(name: name(of: pid), path: path(of: pid))
             // AI tools run as this user. A live process of ours that cannot be identified could be one of them; other
-            // users' processes, and ones that ended since the list was read, cannot.
-            if facts.path.isEmpty, owner(of: pid) == me { complete = false }
+            // users' processes, and ones that ended since the list was read, cannot. One an update left without a path
+            // (2026-12-07: 15 Claude Code sessions, every sample) is told by the path it was started from.
+            if facts.path.isEmpty, owner(of: pid) == me {
+                facts.path = ProcessArguments.startPath(pid) ?? ""
+                if facts.path.isEmpty { complete = false }
+            }
             var tool = classifier.tool(for: facts)
             if tool == nil, AIProcessClassifier.runtimes.contains(Substring(facts.name)) {
                 (facts.argv0, facts.script) = ProcessArguments.read(pid)

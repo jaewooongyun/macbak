@@ -27,6 +27,38 @@ private func procargs(executable: String, _ arguments: [String]) -> ArraySlice<U
     #expect(AIProcessClassifier.tool(for: ProcessFacts(name: "Finder", path: "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder")) == nil)
 }
 
+@Test func aProcessAnUpdateLeftWithoutAPathIsToldByWhereItStarted() throws {
+    // An update replaced the file under these sessions: `proc_pidpath` fails, the start path stays in KERN_PROCARGS2.
+    let root = FileManager.default.temporaryDirectory.appending(path: "start-path-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    func file(_ path: String) throws -> String {
+        let url = root.appending(path: path)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: url)
+        return url.path
+    }
+    // Names the catalog does not know, so only the path can tell the tool.
+    let npm = try file("lib/node_modules/@anthropic-ai/claude-code/bin/cli-helper")
+    let started = ProcessArguments.executable(in: procargs(executable: npm, ["cli-helper"]))
+    #expect(started == npm)
+    let told = try #require(started.flatMap(ProcessArguments.resolved))
+    #expect(AIProcessClassifier.tool(for: ProcessFacts(name: "cli-helper", path: told)) == .claudeCode)
+
+    // A command linked into an app was started by the link's path; resolved, it stays with the app as its live path does.
+    let bundled = try file("Applications/ChatGPT.app/Contents/Resources/codex-cli/codex")
+    let link = root.appending(path: "bin/codex")
+    try FileManager.default.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: bundled)
+    let app = try #require(ProcessArguments.resolved(link.path))
+    #expect(AIProcessClassifier.tool(for: ProcessFacts(name: "codex", path: app)) == .chatGPT)
+
+    // Started by a relative path, or nothing there now: it cannot be told, and the sample stays incomplete.
+    #expect(ProcessArguments.resolved("./codex") == nil)
+    #expect(ProcessArguments.resolved(root.appending(path: "gone/codex").path) == nil)
+    #expect(ProcessArguments.executable(in: [1, 0, 0, 0][...]) == nil)
+    #expect(ProcessArguments.executable(in: [1, 0, 0, 0, 0, 0][...]) == nil)
+}
+
 @Test func geminiIsFoundByTheScriptItRunsOnNode() {
     // `gemini --model …` through its `#!/usr/bin/env -S node --no-warnings=DEP0040` shebang, as `ps` showed it.
     let node = "/opt/homebrew/Cellar/node/26.4.0/bin/node"
