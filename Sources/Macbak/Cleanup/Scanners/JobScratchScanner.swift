@@ -40,7 +40,7 @@ enum JobScratch {
                     return ("세션 기록을 읽지 못했습니다", facts)
                 }
                 if session["jobId"] as? String == job.lastPathComponent {
-                    return ("살아 있는 세션이 이 작업을 가리킵니다", facts)
+                    return ("실행 중인 세션이 이 작업을 쓰고 있습니다", facts)
                 }
             }
         }
@@ -66,7 +66,7 @@ enum JobScratchScanner {
                 evidence.protectedReason = judged.refusal
                 let path = tmp.path(percentEncoded: false)
                 var row = CleanupCandidate(
-                    id: "jobs." + ProjectDiscovery.key(tmp), name: "끝난 \(tool.name) 작업 \(job.lastPathComponent)의 임시 파일",
+                    id: "jobs." + ProjectDiscovery.key(tmp), name: "\(tool.name) 작업 \(job.lastPathComponent)",
                     detail: ScanSupport.display(path, home: context.home) + " · " + ScanSupport.ago(judged.facts.newest, now: context.now),
                     symbol: "doc.on.doc", bytes: judged.facts.bytes, evidence: evidence, lowerBound: !judged.facts.isComplete,
                     targets: [CleanupTarget(path: tmp, root: job, identity: FileIdentity.of(path), action: .removeItem, grant: grant)],

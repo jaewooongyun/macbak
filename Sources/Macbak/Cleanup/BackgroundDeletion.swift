@@ -120,7 +120,7 @@ struct BackgroundDeletion: Sendable {
         case .waiting: return "백그라운드에서 지우는 중" + soFar
         case .settled:
             guard let gain else { return "늘어난 공간을 재지 못했습니다" }
-            return gain > 0 ? "실제로 늘어난 공간 +\(gain.diskText) (삭제가 끝난 뒤 측정)" : "여유 공간 변화가 측정되지 않았습니다 (삭제가 끝난 뒤 측정)"
+            return gain > 0 ? "늘어난 공간 +\(gain.diskText)" : "여유 공간이 늘지 않았습니다"
         case .stillDeleting: return "아직 지우는 중이라 끝났는지 확인하지 못했습니다" + soFar
         case .unconfirmed, .cancelled: return "삭제가 끝났는지 확인하지 못했습니다" + soFar
         }

@@ -94,7 +94,7 @@ import Testing
         try Self.sessions(box, pointingTo: "named")
         let rows = Self.rows(box, open: [open.appending(path: "work/out.bin").path])
         #expect(rows["locked"]?.verdict.reason == "다 훑지 못했습니다")
-        #expect(rows["named"]?.verdict.reason == "살아 있는 세션이 이 작업을 가리킵니다")
+        #expect(rows["named"]?.verdict.reason == "실행 중인 세션이 이 작업을 쓰고 있습니다")
         #expect(rows["open"]?.verdict.reason == "지금 쓰는 파일이 있습니다")
 
         let empty = try box.folder(".claude/jobs/empty/tmp")
@@ -138,7 +138,7 @@ import Testing
         })
         #expect(outcomes["new-file"] == .skipped("최근에 바뀐 파일이 있습니다"))
         #expect(outcomes["restarted"] == .skipped("끝난 작업이 아닙니다"))
-        #expect(outcomes["resumed"] == .skipped("살아 있는 세션이 이 작업을 가리킵니다"))
+        #expect(outcomes["resumed"] == .skipped("실행 중인 세션이 이 작업을 쓰고 있습니다"))
         #expect(outcomes["kept"] == .deleted)
         #expect(reads.names.contains("state.json") && reads.names.contains("5678.json") && !reads.names.contains { $0.hasSuffix(".key") })
         #expect(FileManager.default.fileExists(atPath: box.root.appending(path: ".claude/sessions/1234.abcd.key").path))
@@ -150,6 +150,6 @@ import Testing
         try Self.job(box, "done-old")
         let report = AIStorageScanner.scan(running: [], openFiles: OpenFiles.parse(lsofOutput([])), home: box.root)
         let row = try #require(report.candidates.first { $0.id.hasSuffix(".jobs-finished") })
-        #expect(row.targets.isEmpty && row.detail.contains("디스크 화면에서 골라 지울 수 있음"))
+        #expect(row.targets.isEmpty && row.detail.contains("최근에 끝난"))
     }
 }

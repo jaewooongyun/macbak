@@ -324,7 +324,7 @@ private func finderReply(_ text: String, status: Int32 = 0) -> Command.Output { 
 
     let result = emptier.run()
     #expect(result.emptied)
-    #expect(result.message.hasPrefix("휴지통을 비웠습니다 · 실제로 늘어난 공간"))
+    #expect(result.message.hasPrefix("휴지통을 비웠습니다 · 늘어난 공간"))
     let log = try String(contentsOf: h.audit.url, encoding: .utf8)
     #expect(log.contains("trash-start") && log.contains("trash-end") && !log.contains("paths"))
 }
@@ -576,7 +576,7 @@ private final class RunnerBox {
     #expect(!h.exists("Caches/a/blob.bin") && h.exists("Caches/b/blob.bin"))
 }
 
-/// The loop's record must not read "얕은 정리 0개" when there was something to delete and nothing could be: that is a
+/// The loop's record must not read "즉시 정리 0개" when there was something to delete and nothing could be: that is a
 /// failure (here the open-file list cannot be read), not an empty Mac.
 @MainActor
 @Test func aLoopRunThatCouldDeleteNothingIsAFailure() async throws {

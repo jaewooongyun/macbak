@@ -39,7 +39,7 @@ import Testing
             (notShaped, plain, .init(), "Xcode 빌드 캐시 모양이 아닙니다"),
             (recent, plain, .init(), "최근에 썼습니다."),
             (open, ProjectDiscoveryTests.context(box.root, open: [open.appending(path: "Build/blob").path]), .init(), "지금 쓰는 파일이 있습니다"),
-            (lent, plain, .init(borrowers: [lent.path: ["/x/.git/objects/info/alternates"]]), "다른 캐시가 이 캐시의 패키지 기록을 빌려 씁니다"),
+            (lent, plain, .init(borrowers: [lent.path: ["/x/.git/objects/info/alternates"]]), "다른 Xcode 캐시가 이 캐시의 패키지를 함께 씁니다"),
             (unread, plain, .init(), "다 훑지 못해 마지막 사용 시각을 모릅니다"),
             (alarmed, plain, .init(), CacheRules.alarmReason("vault.kdbx")),
         ]

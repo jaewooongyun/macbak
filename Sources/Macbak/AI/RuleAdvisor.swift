@@ -101,7 +101,7 @@ final class RuleAdvisor {
         if finding.decision == "error" { return .unavailable(reason: "기기 AI가 답하지 못했습니다.") }
         if finding.offered {
             guard let name = CacheRules.stateName(of: input.url, listing: input.inside) else { return .proposal(evidence: finding.evidence) }
-            return .unsure(reason: "기기 AI는 다시 만들어진다고 봤지만, 안에 \(name)처럼 기록·설정을 뜻하는 이름이 있어 규칙을 제안하지 않습니다.")
+            return .unsure(reason: "기기 AI는 다시 만들어지는 폴더로 봤지만 안에 \(name)처럼 기록이나 설정으로 보이는 이름이 있어 규칙을 만들지 않습니다.")
         }
         if finding.vetoes { return .kept(evidence: finding.evidence) }
         return .unsure(reason: "기기 AI도 판단하지 못했습니다.")

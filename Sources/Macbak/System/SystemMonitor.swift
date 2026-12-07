@@ -33,7 +33,7 @@ struct MemoryUsage: Equatable {
     var swapUsed: UInt64
     var swapTotal: UInt64
     var pressure: MemoryPressure?
-    /// Memory pressure as a share, 0...1: 100 − `kern.memorystatus_level` (the percent macOS counts as available).
+    /// Memory pressure as a share, 0...1: 100 minus `kern.memorystatus_level` (the percent macOS counts as available).
     /// Moves continuously, like Activity Monitor's pressure graph, while `pressure` only changes between three levels.
     var pressureShare: Double?
 

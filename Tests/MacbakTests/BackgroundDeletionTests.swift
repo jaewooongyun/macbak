@@ -51,7 +51,7 @@ import Testing
         let result = try #require(await Self.waiter(world, audit: audit).wait(for: [Self.device], free: 120) { world.read($0) })
         #expect(result.state == .settled && result.free == 170)
         #expect(world.sleeps == 3 && world.readings == [140, 140])
-        #expect(BackgroundDeletion.text(result.state, freeBefore: 100, free: result.free) == "실제로 늘어난 공간 +\(Int64(70).diskText) (삭제가 끝난 뒤 측정)")
+        #expect(BackgroundDeletion.text(result.state, freeBefore: 100, free: result.free) == "늘어난 공간 +\(Int64(70).diskText)")
         let settled = Self.settledRecords(audit)
         #expect(settled.count == 1 && settled.first?["freeAfter"] == "170")
     }
@@ -157,7 +157,7 @@ import Testing
         report.pending = [Self.device]
         await runner.waitForBackground(report) { texts.add($0) }
         #expect(texts.all == ["백그라운드에서 지우는 중 · 지금까지 +\(Int64(20).diskText)",
-                              "실제로 늘어난 공간 +\(Int64(70).diskText) (삭제가 끝난 뒤 측정)"])
+                              "늘어난 공간 +\(Int64(70).diskText)"])
     }
 
     /// The next run cancels the wait; the cancelled wait then says nothing, or its last word would land on the new run's panel.

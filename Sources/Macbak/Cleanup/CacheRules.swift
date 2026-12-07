@@ -99,10 +99,10 @@ enum CacheRules {
     static func protectedReason(_ verdict: Verdict) -> String {
         if let row = verdict.devRow { return row.cost.isEmpty ? "개발 도구의 설정이나 데이터입니다." : row.cost + "." }
         if verdict.why.hasPrefix("holds protected ") {
-            return "지우면 안 되는 \(verdict.why.dropFirst("holds protected ".count))이(가) 안에 있습니다."
+            return "안에 지우면 안 되는 파일이 있습니다: \(verdict.why.dropFirst("holds protected ".count))"
         }
         switch verdict.why {
-        case "zone": return "사람이 직접 관리하는 위치입니다."
+        case "zone": return "직접 만들어 관리하는 폴더입니다."
         case "security or management software (keep)": return "보안·관리 소프트웨어입니다."
         case "image": return "디스크 이미지나 가상 머신이 있습니다."
         case "simulator device": return "시뮬레이터 기기 데이터입니다."
@@ -118,7 +118,7 @@ enum CacheRules {
     }
 
     /// Why a row stays when no rule could tell what it is.
-    static let unsureReason = "무엇인지 판단할 근거가 부족해 지우지 않습니다."
+    static let unsureReason = "무엇인지 알 수 없어 지우지 않습니다."
     /// Why a row stays when the on-device model could not tell either.
     static let modelUnsureReason = "기기 AI도 지워도 되는지 판단하지 못했습니다."
 
@@ -175,7 +175,7 @@ enum CacheRules {
         (#"^\.pub-cache/(hosted|git)(/|$)"#, .offer, "dart,flutter", "dart pub cache clean", "Dart 패키지를 다시 받습니다"),
         (#"^\.pub-cache(/|$)"#, .keep, "", "", "전역 Dart 도구와 인증 정보"),
         // Apple platforms
-        (#"^Library/Developer/Xcode/DerivedData$"#, .offer, "xcode", "", "모든 프로젝트가 다시 빌드·인덱싱합니다. 프로젝트별로 따로 보입니다"),
+        (#"^Library/Developer/Xcode/DerivedData$"#, .offer, "xcode", "", "모든 프로젝트를 다시 빌드하고 인덱싱합니다. 프로젝트마다 따로 표시합니다"),
         (#"^Library/Developer/Xcode/DeviceLogs(/|$)"#, .offer, "xcode", "", "기기에서 가져온 크래시 기록은 다시 만들 수 없습니다"),
         (#"^Library/Developer/Xcode/DocumentationCache(/|$)"#, .offer, "xcode", "", "오프라인 문서를 다시 받습니다"),
         (#"^Library/Developer/Xcode/DerivedData(/|$)"#, .precheck, "xcode", "Product > Clean Build Folder", "다음 빌드와 인덱싱이 오래 걸립니다"),
@@ -192,13 +192,13 @@ enum CacheRules {
         (#"^Library/Caches/pip(/|$)"#, .precheck, "pip", "pip cache purge", "패키지를 다시 받습니다"),
         (#"^Library/Caches/pypoetry/virtualenvs(/|$)"#, .keep, "", "poetry env remove", "Poetry 가상환경"),
         (#"^Library/Caches/pypoetry/(cache|artifacts)(/|$)"#, .precheck, "poetry", "poetry cache clear --all", "패키지를 다시 받습니다"),
-        (#"^\.cache/uv(/|$)"#, .offer, "uv", "uv cache prune", "uv 명령으로 정리하세요. uv는 캐시를 직접 지우는 것이 안전하지 않다고 안내합니다"),
+        (#"^\.cache/uv(/|$)"#, .offer, "uv", "uv cache prune", "uv 명령으로 정리하세요. uv 문서는 캐시 폴더를 직접 지우지 말라고 합니다"),
         (#"^\.local/share/(uv|pipx)(/|$)"#, .keep, "", "", "설치한 Python과 도구"),
         (#"^Library/Caches/pdm(/|$)"#, .precheck, "pdm", "pdm cache clear", "패키지를 다시 받습니다"),
         (#"^Library/Caches/hatch(/|$)"#, .offer, "hatch", "", "Hatch 버전마다 내용이 다릅니다"),
         (#"(^|/)(mini|ana)conda3?/(envs|conda-meta)(/|$)|^\.conda/envs(/|$)|^\.pyenv(/|$)"#, .keep, "", "", "Python 환경과 인터프리터"),
         (#"^\.cache/torch/hub(/|$)"#, .offer, "python", "", "모델 가중치를 다시 받습니다"),
-        (#"^\.cache/huggingface$"#, .keep, "", "", "토큰·설정이 있을 수 있는 HF_HOME 루트. hub·datasets는 따로 보입니다"),
+        (#"^\.cache/huggingface$"#, .keep, "", "", "토큰이나 설정이 있을 수 있는 HF_HOME 폴더. hub와 datasets는 따로 표시합니다"),
         (#"^\.cache/huggingface/(hub|datasets|xet)(/|$)"#, .offer, "python", "hf cache", "모델과 데이터셋을 다시 받습니다"),
         (#"^(Library/Jupyter|\.keras|nltk_data)(/|$)"#, .keep, "", "", ""),
         // JVM and Go
@@ -235,7 +235,7 @@ enum CacheRules {
         (Pattern(#"^\.rustup/toolchains(/|$)"#), "설치한 Rust 툴체인입니다. 쓰지 않는 버전을 명령으로 지우세요.", "rustup toolchain uninstall <이름>"),
         (Pattern(#"^\.android/avd(/|$)"#), "Android 에뮬레이터 기기입니다. Android Studio의 Device Manager에서 쓰지 않는 기기를 지우세요.", nil),
         // LM Studio moves a model it imports into this folder, so a model made on this Mac may have no other copy.
-        (Pattern(#"^\.lmstudio/models(/|$)"#), "LM Studio의 모델입니다. 직접 가져온 모델은 다른 곳에 사본이 없을 수 있어, LM Studio의 My Models에서 지우세요.", nil),
+        (Pattern(#"^\.lmstudio/models(/|$)"#), "LM Studio의 모델입니다. 직접 가져온 모델은 다른 곳에 사본이 없을 수 있으니 LM Studio의 My Models에서 지우세요.", nil),
     ]
 
     /// The `reclaim` row for a path relative to the home folder, if any.
@@ -263,7 +263,7 @@ enum CacheRules {
 
     /// The cost text a row shows, ending in a full stop, or nil when the table has none.
     static func costReason(_ verdict: Verdict) -> String? {
-        if verdict.why == userRuleWhy { return "기기 AI가 앱이 다시 만드는 것으로 보고, 직접 승인한 규칙입니다. 내용을 확인하고 고르세요." }
+        if verdict.why == userRuleWhy { return "기기 AI의 제안을 직접 승인한 폴더입니다. 내용을 확인하고 고르세요." }
         guard let cost = verdict.devRow?.cost, !cost.isEmpty else { return nil }
         return cost + "."
     }
@@ -331,7 +331,7 @@ enum CacheRules {
 
     /// The reason shown on a row kept for a deep alarm name.
     static func alarmReason(_ name: String) -> String {
-        "지우면 안 되는 \(name)이(가) 안에 있습니다."
+        "안에 지우면 안 되는 파일이 있습니다: \(name)"
     }
 
     // MARK: - Rules (prep.decide)

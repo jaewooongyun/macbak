@@ -33,7 +33,7 @@ enum MainWindow {
     }
 }
 
-/// A screen asked for from outside the main window, as by the menu bar's deep clean-up. The window takes it and clears
+/// A screen asked for from outside the main window, as by the menu bar's "골라서 정리". The window takes it and clears
 /// it, whether it was already open or opens for it.
 @MainActor
 @Observable

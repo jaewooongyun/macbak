@@ -247,7 +247,7 @@ struct TargetGrant: Hashable, Sendable {
             guard let open = inputs.open else { return ("열린 파일을 확인하지 못했습니다", facts) }
             let project = URL(fileURLWithPath: workspace).deletingLastPathComponent().path(percentEncoded: false)
             if open.anyOpen(under: folder.path(percentEncoded: false)) || open.anyOpen(under: project) { return ("지금 쓰는 파일이 있습니다", facts) }
-            if !inputs.borrowers.isEmpty { return ("다른 캐시가 이 캐시의 패키지 기록을 빌려 씁니다", facts) }
+            if !inputs.borrowers.isEmpty { return ("다른 Xcode 캐시가 이 캐시의 패키지를 함께 씁니다", facts) }
             return (nil, facts)
         case .projectArtifact(let project):
             let folder = grant.path
@@ -258,7 +258,7 @@ struct TargetGrant: Hashable, Sendable {
             }
             switch Git.isIgnored(folder, project: project, until: deadline) {
             case nil: return ("git으로 확인하지 못했습니다", facts)
-            case false?: return ("git이 추적하거나 무시하지 않는 폴더입니다", facts)
+            case false?: return ("git이 무시하는 폴더가 아닙니다", facts)
             case true?: break
             }
             // Relative to the home where the rules can read it, as the general scan asks them.

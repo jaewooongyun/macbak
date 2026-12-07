@@ -72,7 +72,7 @@ enum OrphanProcesses {
     static func recheck(_ orphan: OrphanProcess, in inputs: Inputs?) -> String? {
         guard let inputs, let entry = inputs.snapshot.entries[orphan.pid] else { return "이미 끝났거나 확인하지 못했습니다" }
         guard entry.start == orphan.start, entry.path == orphan.path else { return "다른 프로세스로 바뀌었습니다" }
-        return isOrphan(entry, inputs) ? nil : "더 이상 주인 없는 도구가 아닙니다"
+        return isOrphan(entry, inputs) ? nil : "이제 혼자 남은 도구가 아닙니다"
     }
 
     /// Every running application's pid and bundle folder.

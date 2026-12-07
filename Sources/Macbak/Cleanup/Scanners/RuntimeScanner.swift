@@ -89,7 +89,7 @@ enum SimulatorRuntimes {
         guard let key = runtime.runtimeIdentifier, let deletable = runtime.deletable, runtime.path != nil else {
             return "런타임 정보를 다 읽지 못했습니다"
         }
-        guard deletable else { return "simctl이 지울 수 없다고 표시한 런타임입니다" }
+        guard deletable else { return "Xcode 도구(simctl)가 지울 수 없다고 표시한 런타임입니다" }
         let users = listing.devices[key] ?? []
         if users.contains(where: { $0.state == nil }) { return "이 런타임을 쓰는 시뮬레이터의 상태를 읽지 못했습니다" }
         if users.contains(where: { $0.state != "Shutdown" }) { return "이 런타임을 쓰는 시뮬레이터가 켜져 있습니다" }

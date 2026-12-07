@@ -178,7 +178,7 @@ enum SimulatorShutdown {
         try? await Task.sleep(for: .seconds(3))
         let after = SystemReader.memory()?.used
         var text = "\(off)대 끔"
-        if let before, let after, before > after { text += " · 메모리 사용 \((before - after).memoryText) 줄어듦 (전후 측정)" }
+        if let before, let after, before > after { text += " · 메모리 사용 \((before - after).memoryText) 줄어듦" }
         return text
     }
 
@@ -199,7 +199,7 @@ enum SimulatorShutdown {
             }
             let done = await Task.detached(priority: .userInitiated) { SimulatorMemory.shutdown(current) }.value
             if done { off += 1 }
-            progress(simulator.udid, done ? nil : "simctl shutdown 실패")
+            progress(simulator.udid, done ? nil : "시뮬레이터를 끄지 못했습니다(simctl)")
         }
         return off
     }

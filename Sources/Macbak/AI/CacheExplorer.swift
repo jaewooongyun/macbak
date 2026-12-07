@@ -106,13 +106,13 @@ final class CacheExplorer {
         if #available(macOS 26.0, *) {
             switch SystemLanguageModel.default.availability {
             case .available: return nil
-            case .unavailable(.appleIntelligenceNotEnabled): return "Apple Intelligence를 켜면 기기 AI가 남은 항목을 함께 살펴봅니다."
-            case .unavailable(.modelNotReady): return "기기 AI 모델을 준비하는 중이라 이번에는 코드 규칙으로만 나눴습니다."
-            case .unavailable: return "이 Mac에서는 기기 AI를 쓸 수 없어 코드 규칙으로만 나눴습니다."
+            case .unavailable(.appleIntelligenceNotEnabled): return "Apple Intelligence를 켜면 규칙이 가리지 못한 폴더를 기기 AI가 더 봅니다."
+            case .unavailable(.modelNotReady): return "기기 AI 모델을 준비하는 중이라 이번에는 기본 규칙으로만 나눴습니다."
+            case .unavailable: return "이 Mac에서는 기기 AI를 쓸 수 없어 기본 규칙으로만 나눴습니다."
             }
         }
         #endif
-        return "macOS 26 이상에서 기기 AI가 남은 항목을 함께 살펴봅니다."
+        return "macOS 26 이상이면 규칙이 가리지 못한 폴더를 기기 AI가 더 봅니다."
     }
 
     nonisolated static func look(at input: ExploreInput) async -> Finding {

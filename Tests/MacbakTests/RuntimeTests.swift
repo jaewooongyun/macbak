@@ -133,7 +133,7 @@ import Testing
             (nil, "런타임·시뮬레이터 목록을 읽지 못했습니다"),
             (missingField, "런타임 정보를 다 읽지 못했습니다"),
             (gone, "런타임이 목록에 없습니다"),
-            (fixed, "simctl이 지울 수 없다고 표시한 런타임입니다"),
+            (fixed, "Xcode 도구(simctl)가 지울 수 없다고 표시한 런타임입니다"),
             (try Self.listing(iosStates: ["Shutdown", "Booting"]), "이 런타임을 쓰는 시뮬레이터가 켜져 있습니다"),
             (try Self.listing(iosStates: ["Shutdown", nil]), "이 런타임을 쓰는 시뮬레이터의 상태를 읽지 못했습니다"),
         ]
@@ -158,7 +158,7 @@ import Testing
         let ok = try await Self.run(try Self.listing())
         #expect(ok.outcome == .deleted && ok.deleted == [Self.a])
         let failed = try await Self.run(try Self.listing(), deletes: false)
-        #expect(failed.outcome == .failed("simctl runtime delete 실패") && failed.deleted == [Self.a])
+        #expect(failed.outcome == .failed("런타임을 지우지 못했습니다(simctl)") && failed.deleted == [Self.a])
     }
 
     @Test func aRunNobodyChoseNeverDeletesARuntime() async throws {

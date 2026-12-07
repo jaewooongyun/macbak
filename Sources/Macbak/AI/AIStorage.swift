@@ -40,7 +40,7 @@ enum AIStorageRules {
         case .cache: "앱이 다시 만듦"
         case .download: "다시 쓰면 내려받음"
         case .stale(let days): "\(Int(days))일 넘게 지난 파일만"
-        case .shared: "열린 파일 검사가 아직 없어 사용 여부를 모름"
+        case .shared: "쓰는 중인지 아직 확인하지 않음"
         }
     }
 }
@@ -244,9 +244,9 @@ enum AIStorageScanner {
         let days = ages.aiJobScratch
         return [
             CleanupCandidate(id: "\(tool.id).jobs-finished", name: "끝난 \(tool.name) 작업의 임시 파일",
-                             detail: "작업 \(finishedCount)개 · \(days)일 넘게 바뀌지 않음 · 최근에 끝난 \(recentCount)개는 제외 · 디스크 화면에서 골라 지울 수 있음", symbol: "doc.on.doc",
+                             detail: "작업 \(finishedCount)개 · \(days)일 넘게 그대로 · 최근에 끝난 \(recentCount)개 제외", symbol: "doc.on.doc",
                              bytes: finished.bytes, evidence: Evidence(verified: true, inUse: false, regenerable: false, userData: true), lowerBound: finished.partial),
-            CleanupCandidate(id: "\(tool.id).jobs-running", name: "진행 중인 \(tool.name) 작업", detail: "작업 \(runningCount)개 · 실행 중이거나 입력을 기다리는 중이라 건드리지 않음",
+            CleanupCandidate(id: "\(tool.id).jobs-running", name: "진행 중인 \(tool.name) 작업", detail: "작업 \(runningCount)개 · 실행 중이거나 입력을 기다리는 중",
                              symbol: "gearshape.2", bytes: running.bytes, evidence: Evidence(verified: true, inUse: true, regenerable: false), lowerBound: running.partial),
             CleanupCandidate(id: "\(tool.id).jobs-unknown", name: "상태를 읽지 못한 \(tool.name) 작업", detail: "작업 \(unknownCount)개",
                              symbol: "questionmark.folder", bytes: unknown.bytes, evidence: Evidence(), lowerBound: unknown.partial),
@@ -262,7 +262,7 @@ enum AIStorageScanner {
             files += 1
         }
         return CleanupCandidate(id: "\(tool.id).old-logs", name: "\(ages.aiChatLogs)일 넘은 \(tool.name) 대화 기록",
-                                detail: "파일 \(files)개 · ~/\(log.root) · 대화 기록이라 표시만", symbol: "text.bubble", bytes: bytes,
+                                detail: "파일 \(files)개 · ~/\(log.root) · 대화 기록이라 크기만 표시", symbol: "text.bubble", bytes: bytes,
                                 evidence: Evidence(verified: true, inUse: false, regenerable: false, userData: true))
     }
 }

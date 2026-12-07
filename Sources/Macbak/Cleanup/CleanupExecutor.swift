@@ -233,7 +233,7 @@ actor CleanupExecutor {
     /// - Note: Seconds still pass between this walk and the deletion; a file written in them is not seen.
     static func deepRefusal(_ url: URL) -> String? {
         let facts = TreeWalk.inspect(url, budget: .seconds(60), alarm: CacheRules.isAlarmName, notice: CacheRules.blocksShallow)
-        if let name = facts.alarm ?? facts.noticed { return "지우기 직전에 \(name)이(가) 안에서 보여 건너뜁니다" }
+        if let name = facts.alarm ?? facts.noticed { return "지우기 직전에 안에서 \(name) 파일이 보여 건너뜁니다" }
         if !facts.isComplete { return "지우기 직전에 다시 훑지 못해 건너뜁니다" }
         return nil
     }
@@ -261,7 +261,7 @@ actor CleanupExecutor {
                          roots: [URL], mounts: [String]?) async -> String? {
         if !candidate.isSelectable { return "정리할 수 있는 상태가 아닙니다" }
         if shallow, candidate.manualOnly || current?.manualOnly == true { return "직접 골라야만 지우는 항목입니다" }
-        if shallow, !(current.map { $0.isShallow && $0.targets == candidate.targets } ?? false) { return "다시 검사한 결과 얕은 정리 대상이 아닙니다" }
+        if shallow, !(current.map { $0.isShallow && $0.targets == candidate.targets } ?? false) { return "다시 검사해 보니 즉시 정리 대상이 아닙니다" }
         if let current, !current.isSelectable { return "다시 검사한 결과 지금은 고를 수 없습니다" }
         if candidate.scannedAt.map({ Date.now.timeIntervalSince($0) > dependencies.resultLifetime }) ?? true { return "검사한 지 오래돼 다시 검사해야 합니다" }
         if agesChanged(candidate) { return Self.agesRefusal }
@@ -358,7 +358,7 @@ actor CleanupExecutor {
                 }
                 if let error = await remove(target.path, recheck: check) { firstError = firstError ?? error } else { removed += 1 }
             case .deleteSimulator(let udid):
-                guard dependencies.deleteSimulator(udid) else { firstError = firstError ?? "simctl delete 실패"; break }
+                guard dependencies.deleteSimulator(udid) else { firstError = firstError ?? "시뮬레이터를 지우지 못했습니다(simctl)"; break }
                 removed += 1
                 // What appeared right after this delete is its trace; nil when either reading failed.
                 let now = dependencies.deletingNames()
@@ -366,7 +366,7 @@ actor CleanupExecutor {
                 traces.seen.formUnion(new ?? [])
                 pending.append(.simulator(udid: udid, dataPath: target.path.path(percentEncoded: false), traces: new))
             case .deleteRuntime(let identifier):
-                guard dependencies.deleteRuntime(identifier) else { firstError = firstError ?? "simctl runtime delete 실패"; break }
+                guard dependencies.deleteRuntime(identifier) else { firstError = firstError ?? "런타임을 지우지 못했습니다(simctl)"; break }
                 removed += 1
                 pending.append(.runtime(identifier: identifier, path: target.path.path(percentEncoded: false)))
             case .removeFiles(let files):
@@ -436,7 +436,7 @@ actor CleanupExecutor {
     }
 
     static let agesRefusal = "정리 기준이 바뀌어 다시 검사해야 합니다"
-    static let lenderRefusal = "다른 캐시가 이 캐시의 패키지 기록을 빌려 씁니다"
+    static let lenderRefusal = "다른 Xcode 캐시가 이 캐시의 패키지를 함께 씁니다"
 
     /// Live borrowers of a build cache; none asked for a folder that lends no package objects.
     private func borrowers(of folder: URL) -> [String] {
@@ -514,7 +514,7 @@ actor CleanupExecutor {
         case .containsMount: "다른 볼륨이 연결돼 있습니다"
         case .identityChanged: "검사 뒤에 바뀌었습니다"
         case .rootIsLinked: "정리 위치가 링크입니다"
-        case .notGranted: "검사가 허가한 폴더가 아닙니다"
+        case .notGranted: "검사 때 확인한 폴더가 아닙니다"
         }
     }
 
@@ -522,9 +522,9 @@ actor CleanupExecutor {
 }
 
 extension CleanupExecutor.Report {
-    /// "실제로 늘어난 공간 41.2 GB (전후 측정)" — the measured change, which other activity on the Mac can shift.
+    /// "늘어난 공간 41.2 GB" — the measured change, which other activity on the Mac can shift.
     var gainText: String {
         guard let gain = observedGain else { return "늘어난 공간을 재지 못했습니다" }
-        return gain > 0 ? "실제로 늘어난 공간 \(gain.diskText) (전후 측정)" : "여유 공간 변화가 측정되지 않았습니다"
+        return gain > 0 ? "늘어난 공간 \(gain.diskText)" : "여유 공간이 늘지 않았습니다"
     }
 }

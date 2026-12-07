@@ -113,7 +113,7 @@ private func at(_ month: Int, _ day: Int, _ hour: Int, _ minute: Int) -> Date {
     await settle { !loop.isChecking }
     let run = loop.history.first
     #expect(run?.source == .cleaned)
-    #expect(run?.readySummary == "얕은 정리 2개")
+    #expect(run?.readySummary == "즉시 정리 2개")
     #expect(run?.hasAmount == true && run?.readyBytes == 92_000_000)
 
     let counting = LoopScheduler(system: SystemMonitor(), defaults: nil, scan: { (3, 1) })

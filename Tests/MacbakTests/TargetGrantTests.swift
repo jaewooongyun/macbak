@@ -372,7 +372,7 @@ import Testing
         try Self.git(["add", "-f", "swift/.build/blob"], in: repo)
         let executor = fixtureExecutor(roots: [], audit: box.root.appending(path: "audit.jsonl")) { $0.home = box.root }
         let report = await executor.run([row]) { _ in }
-        #expect(report.items[0].outcome == .skipped("git이 추적하거나 무시하지 않는 폴더입니다"))
+        #expect(report.items[0].outcome == .skipped("git이 무시하는 폴더가 아닙니다"))
         #expect(FileManager.default.fileExists(atPath: repo.appending(path: "swift/.build/blob").path))
     }
 }

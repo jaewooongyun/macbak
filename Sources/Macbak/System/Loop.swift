@@ -40,10 +40,10 @@ struct LoopSchedule: Equatable, Codable {
 }
 
 extension LoopRun {
-    /// "얕은 정리 3개", or what an older record counted, or why there is no count.
+    /// "즉시 정리 3개", or what an older record counted, or why there is no count.
     var readySummary: String {
         switch source {
-        case .cleaned: "얕은 정리 \(readyCount)개"
+        case .cleaned: "즉시 정리 \(readyCount)개"
         case .scan: "\(CleanupStatus.ready.title) \(readyCount)개 (기록만)"
         case .scanFailed: "검사·정리하지 못함"
         case nil: "샘플(이전 기록)"
@@ -110,7 +110,7 @@ final class LoopScheduler {
     @ObservationIgnored private var task: Task<Void, Never>?
     /// Scans (and, when `cleans`, cleans) and returns the count and size, or nil when it could not.
     @ObservationIgnored private let scan: (@MainActor () async -> (count: Int, bytes: Int64)?)?
-    /// Whether `scan` deletes the shallow set, so records say "얕은 정리" rather than "found".
+    /// Whether `scan` deletes the shallow set, so records say "즉시 정리" rather than "found".
     @ObservationIgnored private let cleans: Bool
 
     /// - Parameters:

@@ -72,7 +72,7 @@ enum AppCacheScanner {
             let veto = rules.tier == .model && evaluate(evidence).status == .ready
                 && CacheRules.modelMayOffer(path: relative, inside: listing.inside)
             if veto { evidence.awaitingModel = true }
-            var detail = [installed ? "앱 캐시" : "주인을 확인하지 못한 캐시", "~/Library/Caches/\(name)", ScanSupport.ago(facts.newest, now: context.now)]
+            var detail = [installed ? "앱 캐시" : "어느 앱의 것인지 모르는 캐시", "~/Library/Caches/\(name)", ScanSupport.ago(facts.newest, now: context.now)]
 
             var candidate = CleanupCandidate(
                 id: "caches." + folded, name: name, detail: detail.joined(separator: " · "),
@@ -117,7 +117,7 @@ enum AppCacheScanner {
             return total
         }
         var detail = "~/Library/Logs · \(context.ages.logs)일 넘은 파일 \(count)개"
-        if skipped > 0 { detail += " · 읽지 못했거나 지킬 파일이 있는 폴더 \(skipped)개는 뺌" }
+        if skipped > 0 { detail += " · 읽지 못했거나 남겨야 할 파일이 있는 폴더 \(skipped)개 제외" }
         let evidence = Evidence(verified: true, inUse: context.openFiles == nil ? nil : false, regenerable: true)
         var row = CleanupCandidate(id: "logs.old", name: "\(context.ages.logs)일 넘은 로그", detail: detail, symbol: "doc.text", bytes: bytes,
                                    evidence: evidence, targets: targets, lastUsed: cutoff)
