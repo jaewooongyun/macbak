@@ -90,11 +90,14 @@ private struct TileSurface: View {
 struct CardHeader<Trailing: View>: View {
     let title: String
     let symbol: String?
+    /// What the card means, behind an ⓘ beside the title, for what is worth knowing but not worth reading every time.
+    let info: String?
     let trailing: Trailing
 
-    init(_ title: String, symbol: String? = nil, @ViewBuilder trailing: () -> Trailing) {
+    init(_ title: String, symbol: String? = nil, info: String? = nil, @ViewBuilder trailing: () -> Trailing) {
         self.title = title
         self.symbol = symbol
+        self.info = info
         self.trailing = trailing()
     }
 
@@ -104,6 +107,7 @@ struct CardHeader<Trailing: View>: View {
                 Image(systemName: symbol).foregroundStyle(.secondary)
             }
             Text(title).font(.headline)
+            if let info { InfoButton(text: info) }
             Spacer(minLength: 8)
             trailing
         }
@@ -111,8 +115,33 @@ struct CardHeader<Trailing: View>: View {
 }
 
 extension CardHeader where Trailing == EmptyView {
-    init(_ title: String, symbol: String? = nil) {
-        self.init(title, symbol: symbol) { EmptyView() }
+    init(_ title: String, symbol: String? = nil, info: String? = nil) {
+        self.init(title, symbol: symbol, info: info) { EmptyView() }
+    }
+}
+
+/// An ⓘ that shows a short explanation in a popover when clicked, so the screen itself keeps only what is acted on.
+struct InfoButton: View {
+    let text: String
+    @State private var shown = false
+
+    var body: some View {
+        Button { shown.toggle() } label: {
+            Image(systemName: "info.circle")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("설명")
+        // Read out without opening it, so one ⓘ can be told from the next.
+        .accessibilityHint(text)
+        .popover(isPresented: $shown, arrowEdge: .bottom) {
+            Text(text)
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: 320, alignment: .leading)
+                .padding(14)
+        }
     }
 }
 

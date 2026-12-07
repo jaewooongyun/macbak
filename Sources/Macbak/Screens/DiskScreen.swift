@@ -15,9 +15,9 @@ struct DiskScreen: View {
 
     var body: some View {
         CleanupBoard(
-            candidates: cleanup.all + (storage.report?.candidates ?? []),
+            // The finished-jobs summary row belongs to the AI storage screen; here its jobs are listed one by one.
+            candidates: cleanup.all + (storage.report?.candidates ?? []).filter { !$0.id.hasSuffix(".jobs-finished") },
             title: "정리 후보",
-            note: "이 Mac을 실제로 검사해 세 묶음으로 나눴습니다. 여기서는 고른 뒤 \"정리…\"를 눌러야 지웁니다. 클릭 없이 지우는 것은 메뉴 막대의 즉시 정리와 켜 둔 정기 정리뿐이고, 둘 다 얕은 정리 대상만 지웁니다. 지운 파일은 되돌릴 수 없습니다.",
             scanning: !cleanup.scanning.isEmpty || storage.scanning,
             onFinished: refresh
         ) { selectedBytes in
@@ -25,18 +25,15 @@ struct DiskScreen: View {
                 if let disk = system.disk {
                     capacityCard(disk, projected: min(selectedBytes, disk.used))
                 }
-                if let brief {
-                    summaryCard(cleanup.narrator.narration(for: brief))
-                }
-                if cleanup.explorer.phase != .idle {
+                if showsExplorer {
                     ExploreCard(phase: cleanup.explorer.phase)
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
-                trashCard
+                trashRow
             }
             // Only the card's arrival and departure animate; its progress changes every few seconds and snaps, so the
             // cards around it are not re-laid out and redrawn for each item the model looks at.
-            .animation(reduceMotion ? nil : Theme.stateChange, value: cleanup.explorer.phase != .idle)
+            .animation(reduceMotion ? nil : Theme.stateChange, value: showsExplorer)
         }
         // The usual and the expanded scan together, when either result is old; the coordinator decides.
         .task {
@@ -48,87 +45,36 @@ struct DiskScreen: View {
                 await storage.scan(using: ai)
             }
         }
-        // Once per set of facts, after every scan and the explorer; leaving the screen cancels it.
-        .task(id: askKey) {
-            if askKey != nil { await cleanup.summarize { brief } }
-        }
     }
 
-    /// The summary's facts, from the same rows the board lists; nil until the disk is read and the usual scan is done.
-    private var brief: DiskNarrator.Brief? {
-        guard let disk = system.disk, cleanup.scannedAt != nil,
-              !CleanupCoordinator.Area.regular.contains(where: cleanup.scanning.contains) else { return nil }
-        return DiskNarrator.brief(rows: cleanup.all + (storage.report?.candidates ?? []), disk: disk,
-                                  environment: cleanup.environment, discovery: cleanup.discovery)
-    }
-
-    /// When the model may be asked: no scan runs and the explorer is done.
-    private var askKey: DiskNarrator.Brief.Key? {
-        guard cleanup.scanning.isEmpty, !storage.scanning, !cleanup.explorer.isExploring else { return nil }
-        return brief?.key
-    }
-
-    private func summaryCard(_ narration: DiskNarrator.Narration) -> some View {
-        Card {
-            CardHeader("디스크 요약", symbol: "text.alignleft") {
-                Text(narration.byModel ? "기기 AI가 고른 요약 · 숫자는 검사 결과" : "검사 결과 요약")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Text(narration.headline.text).font(.headline)
-            ForEach(narration.facts) { fact in
-                Text(fact.text)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            askAll
-        }
-    }
-
-    /// The folders nothing could tell, largest first, handed to the on-device model in one click.
-    @ViewBuilder
-    private var askAll: some View {
-        let askable = cleanup.askable.count
-        if let progress = cleanup.advisor.progress {
-            HStack(spacing: 6) {
-                ProgressView().controlSize(.small)
-                Text("판단하지 못한 폴더를 기기 AI가 살펴보는 중 \(progress.done)/\(progress.total)")
-            }
-            .font(.callout)
-            .foregroundStyle(.secondary)
-        } else if askable > 0 {
-            Button("판단하지 못한 폴더를 기기 AI에게 묻기 (큰 것부터 \(min(askable, RuleAdvisor.batchLimit))개)") { cleanup.ask() }
-                .glassAction()
-            // The rows may sit in a folded group: why the last asking got no answer shows here too.
-            if let reason = cleanup.askable.lazy.compactMap({ row -> String? in
-                guard let input = row.askInput, case .unavailable(let reason)? = cleanup.advisor.answer(for: row.id, input: input) else { return nil }
-                return reason
-            }).first {
-                Text(reason).font(.callout).foregroundStyle(.secondary)
-            }
+    /// The explorer's card while it looks or cannot run; what it found shows in the list.
+    private var showsExplorer: Bool {
+        switch cleanup.explorer.phase {
+        case .exploring, .unavailable: true
+        case .idle, .finished: false
         }
     }
 
     /// The Trash, emptied by Finder on request. Its size stays unknown beforehand: macOS keeps the Trash private.
-    private var trashCard: some View {
+    private var trashRow: some View {
         Card {
-            CardHeader("휴지통", symbol: "trash") {
+            HStack(spacing: 10) {
+                Label("휴지통", systemImage: "trash").font(.headline)
+                if let trashResult {
+                    Text(trashResult).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                }
+                Spacer(minLength: 8)
                 if emptyingTrash { ProgressView().controlSize(.small) }
                 Button("비우기…") { confirmingTrash = true }
                     .glassAction()
                     .disabled(emptyingTrash)
             }
-            Text(trashResult ?? "Finder에 비우기를 요청합니다. 휴지통 안은 macOS가 보호해서 크기를 미리 읽지 않고, 비운 뒤 늘어난 공간을 재서 보여 줍니다.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
         .confirmationDialog("휴지통을 비울까요?", isPresented: $confirmingTrash) {
             Button("비우기", role: .destructive, action: emptyTrash)
             Button("취소", role: .cancel) {}
         } message: {
-            Text("휴지통의 모든 파일이 지워지고 되돌릴 수 없습니다. 처음 한 번은 macOS가 Macbak이 Finder를 제어해도 되는지 묻습니다.")
+            Text("휴지통의 파일이 모두 지워지고 되돌릴 수 없습니다. 처음 한 번은 macOS가 Macbak의 Finder 제어를 허락할지 묻습니다.")
         }
     }
 
@@ -145,7 +91,7 @@ struct DiskScreen: View {
 
     private func capacityCard(_ disk: DiskUsage, projected: Int64) -> some View {
         Card {
-            CardHeader(disk.name, symbol: "internaldrive") {
+            CardHeader(disk.name, symbol: "internaldrive", info: Self.volumeInfo(disk, environment: cleanup.environment, discovery: cleanup.discovery)) {
                 scanStatus
             }
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -159,14 +105,29 @@ struct DiskScreen: View {
             ], height: 22)
             AdaptiveGrid(minimumColumnWidth: 220, maximumColumns: 3, spacing: 12, fillsRows: false) {
                 LegendRow(.blue, title: "사용 중", value: disk.used.diskText)
-                LegendRow(.blue.opacity(0.45), striped: true, title: "고른 항목", value: projected.diskText, note: "폴더 크기 합계 · 실제로 늘어나는 공간은 더 작을 수 있음")
-                LegendRow(.quaternary, title: "사용 가능", value: disk.available.diskText, note: "\(disk.purgeable.diskText)는 macOS가 필요할 때 비움")
+                LegendRow(.blue.opacity(0.45), striped: true, title: "고른 항목", value: projected.diskText)
+                LegendRow(.quaternary, title: "사용 가능", value: disk.available.diskText)
             }
-            discoveryNote
-            if let text = Self.environmentText(cleanup.environment) {
+            if let text = Self.discoveryText(scanningProjects: cleanup.scanning.contains(.projects), discovery: cleanup.discovery) {
                 Text(text).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
         }
+    }
+
+    /// The volume card's ⓘ: what its numbers mean, where the scan does not look and what the last walk passed by, and
+    /// what it found this Mac is used for.
+    static func volumeInfo(_ disk: DiskUsage, environment: WorkEnvironment?, discovery: ProjectDiscovery.Result?) -> String {
+        let fixed = ProjectDiscovery.excluded.map(\.reason)
+        // What the last walk passed by, read failures included: a folder it could not read may hold rows it never saw.
+        let passed = (discovery?.skipped ?? []).filter { !fixed.contains($0) }
+        return [
+            "고른 항목은 폴더 크기를 더한 값입니다. 실제로 늘어나는 공간은 더 작을 수 있습니다.",
+            disk.purgeable > 0 ? "사용 가능 공간 중 \(disk.purgeable.diskText)는 macOS가 필요할 때 비웁니다." : nil,
+            "사이드바의 디스크 숫자는 처음에 체크해 두는 항목의 크기입니다.",
+            "검사하지 않은 곳: " + fixed.joined(separator: ", "),
+            passed.isEmpty ? nil : "지난 검사에서 건너뛴 곳: " + passed.joined(separator: ", "),
+            environmentText(environment),
+        ].compactMap(\.self).joined(separator: "\n\n")
     }
 
     /// What the scan found this Mac is used for, in one line; nil before a scan or when nothing was found.
@@ -179,7 +140,7 @@ struct DiskScreen: View {
     private var scanStatus: some View {
         if !cleanup.scanning.isEmpty || storage.scanning {
             ProgressView().controlSize(.small)
-            Text("검사하는 중… 남은 영역 \(cleanup.scanning.filter { $0.applies(to: cleanup.environment) }.count + (storage.scanning ? 1 : 0))곳")
+            Text("검사하는 중… \(cleanup.scanning.filter { $0.applies(to: cleanup.environment) }.count + (storage.scanning ? 1 : 0))곳 남음")
                 .font(.callout)
                 .foregroundStyle(.secondary)
         } else {
@@ -191,23 +152,11 @@ struct DiskScreen: View {
         }
     }
 
-    @ViewBuilder
-    private var discoveryNote: some View {
-        if let text = Self.discoveryText(scanningProjects: cleanup.scanning.contains(.projects), discovery: cleanup.discovery) {
-            Text(text)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-                .help(cleanup.discovery?.skipped.joined(separator: "\n") ?? "")
-        }
-    }
-
-    /// While the expanded scan walks the home, what it does and how long it takes; after it, what it did not look at and
-    /// whether it ran out of time; nil before any.
+    /// Where the expanded scan of the home stands: walking, or cut short by its time budget; nil otherwise. Where it does
+    /// not look is in the volume card's ⓘ.
     static func discoveryText(scanningProjects: Bool, discovery: ProjectDiscovery.Result?) -> String? {
-        if scanningProjects { return "홈 폴더의 프로젝트까지 찾는 중입니다. 3~4분 걸리고, 찾는 대로 목록에 더합니다." }
-        guard let discovery else { return nil }
-        return (discovery.partial ? "프로젝트 검사는 시간이 다 돼 일부만 봤습니다. " : "") + "검사하지 않은 곳: " + discovery.skipped.joined(separator: " · ")
+        if scanningProjects { return "홈 폴더의 프로젝트를 찾는 중입니다(3~4분). 찾는 대로 목록에 더합니다." }
+        return discovery?.partial == true ? "프로젝트 검사는 시간이 다 돼 일부만 봤습니다." : nil
     }
 
     /// Both scans again, the expanded one too, whatever their age.

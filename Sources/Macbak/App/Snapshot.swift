@@ -39,11 +39,8 @@ enum SnapshotRunner {
         print("  tools:", ai.tools.map { "\($0.tool.name) p\($0.processes) s\($0.sessions)" }.joined(separator: ", "))
 
         // Fixture candidates: rendering must never scan or touch the real clean-up targets.
-        // The summary as the model would pick it, without asking the model: either tight or roomy is always true.
-        let roomy = system.disk.map { $0.available * 10 >= $0.total } ?? true
         let cleanup = CleanupCoordinator(fixture: [.xcode: CleanupCandidate.samples, .general: CleanupCandidate.generalSamples],
-                                         explorer: CacheExplorer(fixture: .exploring(done: 2, total: 4, current: ".cache/codex-runtimes")),
-                                         narrator: DiskNarrator(fixture: .init(headline: roomy ? .roomy : .tight, facts: [.kept1, .ready, .unsure])))
+                                         explorer: CacheExplorer(fixture: .exploring(done: 2, total: 4, current: ".cache/codex-runtimes")))
 
         let looks: [(String, NSAppearance.Name)] = [("light", .aqua), ("dark", .darkAqua)]
         // Default size plus the window's minimum and a wide window, to check how layouts respond to width.
@@ -86,6 +83,9 @@ enum SnapshotRunner {
             going.done = 1
             failures += render(RunPanel(run: going, wording: .cleanup, total: { Int64($0).diskText }, done: {}, stop: {}, width: 312, visibleSteps: 4),
                                size: .zero, look: look, to: outputDirectory.appendingPathComponent("runpanel-stop-\(name).png"))
+            // The last look before deleting: every row ticked, the simulator's loss said again under its path.
+            failures += render(ConfirmCleanupSheet(items: CleanupCandidate.samples.filter(\.isSelectable), confirm: {}),
+                               size: .zero, look: look, to: outputDirectory.appendingPathComponent("confirm-\(name).png"))
             failures += render(GlyphCatalog(system: system), size: .zero, look: look, to: outputDirectory.appendingPathComponent("glyphs-\(name).png"))
             failures += render(PulseExamples(), size: .zero, look: look, to: outputDirectory.appendingPathComponent("pulse-examples-\(name).png"))
         }

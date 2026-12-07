@@ -33,7 +33,7 @@ import Testing
         #expect(editor.helperPIDs == [11, 12] && editor.members == [10, 11, 12])
         #expect(editor.helpers == 700 && editor.total == 800 && editor.footprint == 100)
         #expect(apps[1].helperPIDs.isEmpty && apps[1].total == 300)
-        #expect(state == .measured(unread: 0) && state.note == "보조 프로세스 포함")
+        #expect(state == .measured(unread: 0) && state.note == nil)
         // The window count is carried through untouched, nil included.
         #expect(apps[1].windows == 2 && editor.windows == nil)
     }
@@ -45,19 +45,19 @@ import Testing
     }
 
     @Test func withoutTheFunctionOrAWholeListOnlyTheAppItselfIsCounted() {
-        for (table, responsible, reason) in [(Self.table(), nil, "묶지 못해"), (Self.table(truncated: true), Self.responsible, "다 읽지 못해"),
+        for (table, responsible, reason) in [(Self.table(), nil, "묶을 수 없어"), (Self.table(truncated: true), Self.responsible, "다 읽지 못해"),
                                               (nil, Self.responsible, "다 읽지 못해")] as [(ProcessSnapshot?, ProcessOwnership.Responsible?, String)] {
             let (apps, state) = Self.applied(table, responsible: responsible)
             #expect(apps.map(\.name) == ["Browser", "Editor"] && apps.allSatisfy { $0.helpers == 0 && $0.helperPIDs.isEmpty })
             guard case .unknown(let text) = state else { Issue.record("\(state)"); continue }
-            #expect(text.contains(reason) && text.contains("앱 본체만"))
+            #expect(text.contains(reason) && text.contains("주 프로세스만"))
         }
     }
 
     @Test func aHelperWhoseMemoryCannotBeReadIsMarkedAsPartial() {
         let (apps, state) = Self.applied(Self.table(helper12: nil))
         #expect(apps.first { $0.id == 10 }?.total == 300)
-        #expect(state == .measured(unread: 1) && state.note == "보조 프로세스 포함 · 일부 확인 못 함")
+        #expect(state == .measured(unread: 1) && state.note == "일부 확인 못 함")
     }
 
     @Test func anAppWhoseOwnMemoryCannotBeReadStaysAsADash() {

@@ -1,7 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// The on-device model's progress over the rows the rules could not tell. Shown only while it has something to say.
+/// The on-device model's progress over the rows the rules could not tell. Shown only while it looks or cannot run; what
+/// it found shows in the list itself.
 /// - Note: The moving part is the small glyph alone, played by Core Animation, so the card is not redrawn while it
 ///   pulses; reduce motion stops it.
 struct ExploreCard: View {
@@ -42,26 +43,18 @@ struct ExploreCard: View {
 
     private var title: String {
         switch phase {
-        case .idle: ""
+        case .idle, .finished: ""
         case .exploring: "기기 AI가 살펴보는 중"
         case .unavailable: "기기 AI를 쓰지 않았습니다"
-        case .finished(_, let offered, _): offered > 0 ? "기기 AI가 \(offered)개를 더 찾았습니다" : "기기 AI가 살펴봤습니다"
         }
     }
 
     private var detail: String {
         switch phase {
-        case .idle: ""
+        case .idle, .finished: ""
         case .exploring(_, _, let current):
-            "코드 규칙으로 판단하지 못한 캐시 위치의 항목을 하나씩 봅니다. 파일 내용은 열지 않습니다 · ~/\(current)"
+            "기본 규칙으로 가리지 못한 캐시 폴더를 하나씩 봅니다. 파일 내용은 열지 않습니다. 지금: ~/\(current)"
         case .unavailable(let reason): reason
-        case .finished(let looked, let offered, let kept):
-            [
-                "\(looked)개를 봤습니다.",
-                offered > 0 ? "\(offered)개를 \"\(CleanupStatus.review.title)\"에 더했고, 미리 고르지는 않습니다." : nil,
-                kept > 0 ? "\(kept)개는 사용자 데이터나 설정으로 보여 \"\(CleanupStatus.protected.title)\"으로 지켰습니다." : nil,
-                offered == 0 && kept == 0 ? "규칙대로 둡니다." : nil,
-            ].compactMap(\.self).joined(separator: " ")
         }
     }
 }
@@ -168,7 +161,6 @@ struct AIBadge: View {
             .padding(.horizontal, 7)
             .padding(.vertical, 2)
             .background(Capsule().fill(.quaternary))
-            .help("코드 규칙이 아니라 기기 AI가 이름·크기·날짜를 보고 판단한 항목입니다. 기기 AI는 미리 체크하지 않습니다.")
     }
 }
 

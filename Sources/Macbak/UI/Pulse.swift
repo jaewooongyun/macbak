@@ -45,7 +45,14 @@ struct PulseReading: Equatable {
 
     var bpm: Int { Int((60 + load * 60).rounded()) }
 
-    static let explanation = "맥박은 CPU, GPU, 메모리 압력 중 가장 바쁜 자원의 최근 평균 부하를 박동수로 바꾼 값입니다. 모두 쉬면 60, 하나라도 꽉 차면 120입니다. 메모리는 압력이 보통이면 절반만 반영합니다."
+    /// The pulse card's ⓘ: how the number is made, what the rings and their ticks show, and how often it updates.
+    static let info = """
+        맥박은 CPU, GPU, 메모리 압력 중 가장 바쁜 쪽의 최근 평균 부하를 박동수로 바꾼 값입니다. 모두 쉬면 60, 하나라도 꽉 차면 120입니다. \
+        메모리는 압력이 보통이면 절반만 반영합니다.
+
+        메모리 압력은 macOS가 쓸 수 있다고 보는 메모리가 적을수록 높습니다. 링을 가로지르는 짧은 눈금은 최근 1분 동안의 최고치이고 \
+        하트가 붙은 항목이 맥박을 정합니다. 2초마다 갱신합니다.
+        """
 }
 
 extension PulseReading.Mood {
@@ -103,7 +110,7 @@ extension VitalSample.Vital {
         guard let value else { return "읽을 수 없음" }
         var parts = [(value * 100).percentText]
         if self == .memory, let pressure { parts.append("압력 \(pressure.shortTitle)") }
-        if leads { parts.append("맥박을 정하는 자원") }
+        if leads { parts.append("맥박을 정하는 항목") }
         return parts.joined(separator: ", ")
     }
 }
@@ -139,7 +146,6 @@ struct ConcentricVitalRings: View {
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)  // the readouts beside it say the same in words
-        .help("바깥부터 CPU, GPU, 메모리입니다. 링을 가로지르는 짧은 눈금은 최근 1분 동안의 최고치입니다.")
         // As on the glance card, samples held from before the rings appeared are not dated; the peak builds up from here.
         .onAppear { stampNewest() }
         .onChange(of: vitals.last?.id) { stampNewest() }
@@ -186,6 +192,5 @@ struct VitalReadouts: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(vital.title)
         .accessibilityValue(sample == nil ? "재는 중" : vital.spokenValue(value, pressure: pressure, leads: leads))
-        .help(vital == .memory ? "메모리 압력: 100 − macOS가 사용 가능하다고 보는 메모리 비율. 압력이 보통이면 맥박에는 절반만 반영합니다." : "")
     }
 }

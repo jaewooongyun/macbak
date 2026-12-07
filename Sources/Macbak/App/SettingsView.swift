@@ -24,12 +24,12 @@ struct GeneralSettingsView: View {
         @Bindable var settings = settings
         Form {
             Section {
-                Toggle("메뉴 막대에 Macbak 보기", isOn: $settings.isShown)
-            } footer: {
-                Text("숨겨도 앱은 계속 실행됩니다. Dock 아이콘을 누르면 창이 다시 열립니다.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.leading)
+                Toggle(isOn: $settings.isShown) {
+                    HStack(spacing: 6) {
+                        Text("메뉴 막대에 Macbak 보기")
+                        InfoButton(text: "숨겨도 앱은 계속 실행됩니다. Dock 아이콘을 누르면 창이 다시 열립니다.")
+                    }
+                }
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
@@ -45,12 +45,6 @@ struct GeneralSettingsView: View {
                 }
             } header: {
                 Text("보이는 항목")
-            } footer: {
-                Text("모두 끄면 Macbak 아이콘만 보입니다.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             .disabled(!settings.isShown)
 
@@ -59,12 +53,6 @@ struct GeneralSettingsView: View {
                 Toggle("움직이는 그래프", isOn: $settings.content.graph)
             } header: {
                 Text("표시 방식")
-            } footer: {
-                Text("맥박은 늘 가장 바쁜 자원의 부하를 링으로 보여 줍니다. 메모리 그래프는 최근 1분을 그리며 2초마다 한 칸씩 움직이고, 디스크 그래프는 사용량 막대입니다. 둘 다 끄면 항목 아이콘만 보입니다.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             .disabled(!settings.isShown || (!settings.content.pulse && !settings.content.memory && !settings.content.disk))
 
@@ -82,15 +70,22 @@ struct GeneralSettingsView: View {
                 Button("지금 확인") { updater.checkNow() }
                     .disabled(!updater.canCheck)
             } header: {
-                Text("업데이트")
+                HStack(spacing: 6) {
+                    Text("업데이트")
+                    InfoButton(text: (updater.automaticallyChecks
+                        ? "하루에 한 번 새 버전을 확인하고 있으면 설치할지 묻습니다."
+                        : "자동 확인이 꺼져 있어 '지금 확인'을 누를 때만 새 버전을 확인합니다.")
+                        + " 업데이트를 확인하고 내려받을 때만 GitHub의 배포 위치에 접속합니다.")
+                }
             } footer: {
-                Text(updater.disabledReason ?? (updater.automaticallyChecks
-                    ? "하루에 한 번 새 버전을 확인하고, 있으면 설치할지 묻습니다. 업데이트를 확인하고 내려받을 때만 GitHub의 배포 위치에 접속합니다."
-                    : "자동 확인이 꺼져 있어 '지금 확인'을 누를 때만 새 버전을 확인합니다. 업데이트를 확인하고 내려받을 때만 GitHub의 배포 위치에 접속합니다."))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                // Why updates cannot be checked at all, a state and not an explanation.
+                if let reason = updater.disabledReason {
+                    Text(reason)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
             .disabled(updater.disabledReason != nil)
         }
@@ -113,13 +108,10 @@ struct CleanupAgesView: View {
                     }
                 }
             } header: {
-                Text("이만큼 쓰지 않은 것만 정리합니다")
-            } footer: {
-                Text("짧게 고르면 정기 정리와 즉시 정리가 자동으로 지우는 범위도 넓어집니다. 열려 있는 파일과 실행 중인 앱은 기간과 상관없이 지키며, 값을 바꾸면 지금까지의 검사 결과는 다시 검사해야 합니다.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 6) {
+                    Text("이만큼 쓰지 않은 것만 정리합니다")
+                    InfoButton(text: "짧게 고르면 정기 정리와 즉시 정리가 자동으로 지우는 범위도 넓어집니다. 열려 있는 파일과 실행 중인 앱은 기간과 상관없이 건드리지 않습니다. 값을 바꾸면 다시 검사해야 합니다.")
+                }
             }
 
             Section {
@@ -150,19 +142,23 @@ struct UserRulesView: View {
                     HStack {
                         Text("~/" + folder).lineLimit(1).truncationMode(.middle)
                         Spacer()
-                        Button("철회") { revoke(folder) }
+                        Button("되돌리기") { revoke(folder) }
                             .disabled(working)
                     }
                 }
             } header: {
-                Text("골라서 지울 것으로 바꾼 폴더")
+                HStack(spacing: 6) {
+                    Text("골라서 지울 것으로 바꾼 폴더")
+                    InfoButton(text: "디스크 화면에서 \"골라서 지울 것으로 바꾸기\"를 누른 폴더가 여기 남습니다. 이 폴더는 미리 체크하지 않고 자동 정리에서도 뺍니다. 되돌리면 다시 \"지우면 안 되는 것\"이 됩니다.")
+                }
             } footer: {
-                Text(refused ? "정리하는 중에는 규칙을 바꾸지 않습니다. 끝난 뒤 다시 누르세요."
-                     : "디스크 화면에서 기기 AI가 앱이 다시 만드는 것으로 본 폴더를 승인하면 여기에 남습니다. 승인한 폴더는 미리 체크되지 않고 자동 정리에도 들지 않습니다. 철회하면 다시 지키는 쪽으로 돌아갑니다.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                if refused {
+                    Text("정리하는 중에는 바꿀 수 없습니다. 끝난 뒤 다시 누르세요.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
         }
         .formStyle(.grouped)
@@ -201,10 +197,6 @@ struct MenuBarPreview: View {
                     strip(image, scheme: .dark)
                 }
             }
-            Text("폭 \(Int(image.size.width.rounded()))pt. 메뉴 막대가 꽉 차면 아이템이 노치 뒤로 밀려 가려질 수 있어, 좁을수록 잘 보입니다.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
         .animation(reduceMotion ? nil : Theme.stateChange, value: settings.content)
     }

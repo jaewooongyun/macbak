@@ -104,7 +104,7 @@ private func eventually(_ what: String, _ condition: () async -> Bool) async {
         #expect(Self.text(brief, .kept1) == "ka 10 GB: 보호 A (docker system prune)")
         #expect(Self.text(brief, .kept2) == "kb 6 GB: 보호 B")
         #expect(Self.text(brief, .kept3) == "kc 4 GB: 보호 C")
-        #expect(Self.text(brief, .unsure) == "판단할 근거가 부족해 지키는 것 2개, 8 GB")
+        #expect(Self.text(brief, .unsure) == "무엇인지 몰라 남겨 둔 것 2개, 8 GB")
         #expect(Self.text(brief, .environment) == "이 Mac에서 찾은 작업: Android 개발")
         #expect(Self.text(brief, .partial) == "프로젝트 검사는 시간이 다 돼 일부만 봤습니다.")
         // 6 GB to clean is under 5% of 1000 GB and over 1 GB; 31.5 GB held is under 5% of the disk.
@@ -228,37 +228,6 @@ private func eventually(_ what: String, _ condition: () async -> Bool) async {
         await coordinator.scan()
         #expect(await asked.count == 0)
         #expect(narrator.answer == nil)
-    }
-
-    /// The summary waits for a scan in progress and is not asked while the explorer looks, so it never holds the model
-    /// while rows wait on the explorer.
-    @MainActor @Test func theSummaryWaitsForTheScanAndTheExplorer() async throws {
-        let asked = Asked()
-        let narrator = { DiskNarrator(slot: ModelSlot(), choose: { brief in await asked.add(); return .init(headline: brief.headlines.first, facts: [.space]) }) }
-        let exploring = CleanupCoordinator(fixture: [:], explorer: CacheExplorer(fixture: .exploring(done: 0, total: 1, current: "x")), narrator: narrator())
-        await exploring.summarize { Self.roomy }
-        #expect(await asked.count == 0)
-
-        let box = try Sandbox()
-        defer { box.remove() }
-        let latch = Latch()
-        var scanning = CleanupCoordinator.Scanning()
-        scanning.context = { ages in
-            await latch.wait()
-            return ProjectDiscoveryTests.context(box.root, ages: ages)
-        }
-        scanning.area = { _, _ in [] }
-        let coordinator = CleanupCoordinator(scanning: scanning, narrator: narrator())
-        let scan = Task { await coordinator.scan() }
-        await eventually("the scan started") { !coordinator.scanning.isEmpty }
-        let summary = Task { await coordinator.summarize { Self.roomy } }
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(await asked.count == 0, "asked during the scan")
-        await latch.openUp()
-        await scan.value
-        await summary.value
-        #expect(await asked.count == 1)
-        #expect(coordinator.narrator.narration(for: Self.roomy).byModel)
     }
 
     #if canImport(FoundationModels)

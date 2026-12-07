@@ -35,10 +35,9 @@ struct MetricView: View {
     }
 }
 
-/// "3초 전 · 2초마다": how fresh a live value is, so a stalled reading never looks current.
+/// "3초 전": how fresh a live value is, so a stalled reading never looks current.
 struct Freshness: View {
     let date: Date?
-    let cadence: String
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -47,8 +46,8 @@ struct Freshness: View {
     }
 
     private func label(now: Date) -> String {
-        guard let date else { return "읽는 중 · \(cadence)" }
-        return "\(max(Int(now.timeIntervalSince(date)), 0))초 전 · \(cadence)"
+        guard let date else { return "읽는 중" }
+        return "\(max(Int(now.timeIntervalSince(date)), 0))초 전"
     }
 }
 
@@ -73,14 +72,12 @@ struct LegendRow: View {
     var striped = false
     let title: String
     let value: String
-    var note: String?
 
-    init<S: ShapeStyle>(_ swatch: S, striped: Bool = false, title: String, value: String, note: String? = nil) {
+    init<S: ShapeStyle>(_ swatch: S, striped: Bool = false, title: String, value: String) {
         self.swatch = AnyShapeStyle(swatch)
         self.striped = striped
         self.title = title
         self.value = value
-        self.note = note
     }
 
     var body: some View {
@@ -92,12 +89,7 @@ struct LegendRow: View {
                 }
                 .frame(width: 10, height: 10)
                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.body)
-                if let note {
-                    Text(note).font(.callout).foregroundStyle(.secondary)
-                }
-            }
+            Text(title).font(.body)
             Spacer(minLength: 12)
             Text(value).font(.body.monospacedDigit())
         }

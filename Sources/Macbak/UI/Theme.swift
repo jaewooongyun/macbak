@@ -89,12 +89,15 @@ extension CleanupStatus {
         }
     }
 
-    /// One line under the group's title saying what the group means and what the person does with it.
+    /// A person may tick rows in it.
+    var isChoosable: Bool { self == .ready || self == .review }
+
+    /// What the group means and what the person does with it, in the board's ⓘ.
     var groupNote: String {
         switch self {
-        case .ready: "다시 만들어지고 지금 쓰는 곳이 없어 미리 골라 둡니다. 체크를 풀면 남깁니다."
+        case .ready: "다시 만들어지고 지금 쓰는 곳이 없습니다. 직접 고를 몇 개를 빼고 미리 체크해 두었습니다."
         case .review: "지우면 다시 받거나 다시 만들어야 합니다. 이유를 보고 직접 고르세요."
-        case .protected: "사용자 데이터·설정·보안 소프트웨어이거나, 지금 쓰는 중이거나, 판단할 근거가 부족한 것입니다. 고를 수 없습니다."
+        case .protected: "사용자 데이터, 설정, 보안 소프트웨어, 지금 쓰는 것, 무엇인지 모르는 것입니다. 고를 수 없습니다."
         case .deferred: "지워도 금방 다시 생겨서 지금은 미뤄 둡니다."
         }
     }
@@ -153,7 +156,7 @@ extension MemoryPressure {
 
     var advice: String {
         switch self {
-        case .normal: "메모리에 여유가 있습니다."
+        case .normal: "지금은 메모리 압력이 낮습니다."
         case .warning: "압축과 스왑이 늘고 있습니다. 큰 앱을 닫으면 나아집니다."
         case .critical: "메모리가 부족합니다. 쓰지 않는 앱을 닫아 주세요."
         }

@@ -39,14 +39,9 @@ struct MemoryScreen: View {
                             simulatorCard.riseIn(4).gridSpan(2)
                         }
                         Card {
-                            CardHeader("쓰지 않는 앱", symbol: "moon.zzz") {
-                                Text("직접 골라서 종료").font(.callout).foregroundStyle(.secondary)
-                            }
+                            CardHeader("쓰지 않는 앱", symbol: "moon.zzz",
+                                       info: "지금 앞에 있는 앱과 30분 안에 쓴 앱은 빼고 창 없이 떠 있는 앱부터 보여 줍니다. 즉시 정리에는 넣지 않습니다. 사용 시각은 Macbak을 켠 뒤부터 셉니다.")
                             IdleAppList(apps: system.idleApps, picked: $pickedApps, enabled: run == nil)
-                            Text("지금 앞에 있는 앱과 30분 안에 쓴 앱은 빼고, 창 없이 떠 있는 앱부터 보여 줍니다. 아무것도 미리 고르지 않고, 메뉴 막대의 빠른 정리에도 넣지 않습니다. 사용 시각은 Macbak을 켠 뒤부터 셉니다.")
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
                         }
                         .riseIn(5)
                         .gridSpan(2)
@@ -60,8 +55,10 @@ struct MemoryScreen: View {
                             sessionCard.riseIn(5).gridSpan(2)
                         }
                         Card {
-                            CardHeader("메모리를 많이 쓰는 앱", symbol: "square.stack.3d.up") {
-                                Text(system.ownership.note + " · 지금 쓰는 앱은 정리 대상이 아님").font(.callout).foregroundStyle(.secondary)
+                            CardHeader("메모리를 많이 쓰는 앱", symbol: "square.stack.3d.up", info: Self.appsInfo(system.ownership)) {
+                                if let note = system.ownership.note {
+                                    Text(note).font(.callout).foregroundStyle(.secondary)
+                                }
                             }
                             AppUsageList(apps: system.apps)
                         }
@@ -123,10 +120,18 @@ struct MemoryScreen: View {
         }
         if !chosenSessions.isEmpty {
             lines.append("끝낼 AI 세션: " + chosenSessions.map(\.record.name).joined(separator: ", "))
-            lines.append("세션을 끝내면 그 작업이 멈춥니다 · 대화 기록은 남습니다. 끝내기 직전에 두 번 다시 읽어 여전히 쉬는지 확인합니다.")
+            lines.append("세션을 끝내면 그 작업이 멈춥니다. 대화 기록은 남습니다. 끝내기 직전에 여전히 쉬는지 두 번 확인합니다.")
             lines.append("세션이 띄운 보조 프로세스도 함께 끝냅니다. 잠든 채 기다리는 긴 작업도 쉬는 것으로 보일 수 있습니다.")
         }
         return lines.joined(separator: "\n")
+    }
+
+    /// The heavy-apps card's ⓘ: what its figures count, which is not what the glance screen counts.
+    static func appsInfo(_ ownership: ProcessOwnership.State) -> String {
+        if case .measured = ownership {
+            return "앱마다 보조 프로세스까지 더해 셉니다. 한눈에 화면은 앱의 주 프로세스만 세므로 값이 다를 수 있습니다."
+        }
+        return "앱마다 주 프로세스만 셉니다."
     }
 
     /// The machine card is there only while a virtual machine or an emulator runs.
@@ -135,9 +140,8 @@ struct MemoryScreen: View {
     /// Virtual machines and emulators, with how to stop each in its own tool. Shown only: nothing here stops them.
     private var machineCard: some View {
         Card {
-            CardHeader("가상 머신·에뮬레이터", symbol: "shippingbox") {
-                Text("각 도구에서 끄기").font(.callout).foregroundStyle(.secondary)
-            }
+            CardHeader("가상 머신·에뮬레이터", symbol: "shippingbox",
+                       info: "가상 머신과 에뮬레이터는 끌 때까지 메모리를 돌려주지 않습니다. 안에서 도는 작업이 있을 수 있어 Macbak은 끄지 않고 끄는 곳만 알려 줍니다.")
             VStack(spacing: 10) {
                 ForEach(system.machines) { machine in
                     HStack(spacing: 12) {
@@ -151,19 +155,14 @@ struct MemoryScreen: View {
                     }
                 }
             }
-            Text("실행 중인 가상 머신과 에뮬레이터는 잡아 둔 메모리를 끌 때까지 돌려주지 않습니다. 안에서 도는 작업이 있을 수 있어 Macbak은 끄지 않고, 끄는 곳만 알려 줍니다.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     /// Developer tools whose terminal or parent tool is gone. Nothing starts ticked.
     private var orphanCard: some View {
         Card {
-            CardHeader("주인 없이 남은 개발 도구", symbol: "terminal") {
-                Text("직접 골라서 종료").font(.callout).foregroundStyle(.secondary)
-            }
+            CardHeader("혼자 남은 개발 도구", symbol: "terminal",
+                       info: "띄운 터미널이나 도구가 먼저 끝나 혼자 남은 개발 도구입니다. 개발 도구 위치에 설치된 것만 보여 주고 서비스로 등록된 것과 10분 안에 시작한 것은 뺐습니다.")
             VStack(spacing: 10) {
                 ForEach(system.orphans) { orphan in
                     HStack(spacing: 12) {
@@ -177,26 +176,21 @@ struct MemoryScreen: View {
                         Image(systemName: "terminal").foregroundStyle(.secondary).frame(width: 24)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(orphan.name).font(.body).lineLimit(1)
-                            Text("주인 없이 " + IdleApp.duration(Date.now.timeIntervalSince(orphan.start)) + "째 실행 중").font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                            Text("혼자 남아 " + IdleApp.duration(Date.now.timeIntervalSince(orphan.start)) + "째 실행 중").font(.callout).foregroundStyle(.secondary).lineLimit(1)
                         }
                         Spacer(minLength: 12)
                         Text(orphan.footprint?.memoryText ?? "–").font(.body.monospacedDigit()).frame(width: 72, alignment: .trailing)
                     }
                 }
             }
-            Text("터미널이나 그것을 띄운 도구가 먼저 끝나 혼자 남은 개발 도구입니다. 개발 도구 위치에 설치된 것만 보여 주고, 서비스로 등록된 것과 10분 안에 시작한 것은 빼고 보여 줍니다.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     /// Claude sessions idle past the Settings age, with what they started. Nothing starts ticked.
     private var sessionCard: some View {
         Card {
-            CardHeader("오래 쉬는 AI 세션", symbol: "sparkles") {
-                Text("직접 골라서 끝내기").font(.callout).foregroundStyle(.secondary)
-            }
+            CardHeader("오래 쉬는 AI 세션", symbol: "sparkles",
+                       info: "설정한 시간보다 오래 쉬고 띄운 프로세스도 모두 쉬는 Claude Code 세션입니다. 진행 중인 작업이 있거나 마지막 활동 뒤에 시작한 프로세스가 있는 세션은 뺐습니다.")
             VStack(spacing: 10) {
                 ForEach(system.idleSessions) { session in
                     HStack(spacing: 12) {
@@ -218,10 +212,6 @@ struct MemoryScreen: View {
                     }
                 }
             }
-            Text("설정한 시간보다 오래 쉬고, 띄운 프로세스도 모두 쉬는 Claude Code 세션입니다. 진행 중인 작업과 그 뒤에 시작한 프로세스가 있는 세션은 빼고 보여 줍니다.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -234,7 +224,8 @@ struct MemoryScreen: View {
     /// Memory held for nothing: simulators left booted that no test, debugger or recent launch is using.
     private var simulatorCard: some View {
         Card {
-            CardHeader("필요 없이 쓰이는 메모리", symbol: "ipad.and.iphone") {
+            CardHeader("지금 줄일 수 있는 메모리", symbol: "ipad.and.iphone",
+                       info: "켜진 채 남은 시뮬레이터를 끕니다. 디버거·테스트가 쓰거나 최근 1시간 안에 쓴 시뮬레이터는 끄지 않습니다.") {
                 if reading {
                     ProgressView().controlSize(.small)
                 } else {
@@ -272,10 +263,6 @@ struct MemoryScreen: View {
             } else if !reading {
                 Text("사용 여부를 확인하지 못해 아무것도 끄지 않습니다.").font(.body).foregroundStyle(.secondary)
             }
-            Text("켜진 채 남은 시뮬레이터를 끕니다. 디버거·테스트가 쓰거나 최근 1시간 안에 쓰인 시뮬레이터는 끄지 않습니다. Xcode·Slack처럼 지금 쓰는 앱은 대상이 아닙니다.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -295,6 +282,8 @@ struct MemoryScreen: View {
         let bytes = simulators.reduce(UInt64(0)) { $0 + $1.memory } + processBytes
         let parts = [simulators.isEmpty ? nil : "시뮬레이터 \(simulators.count)대", apps.isEmpty ? nil : "앱 \(apps.count)개",
                      orphans.isEmpty ? nil : "개발 도구 \(orphans.count)개", sessions.isEmpty ? nil : "AI 세션 \(sessions.count)개"].compactMap(\.self)
+        // "시뮬레이터 5대를 끄면 약 10.7 GB": the verb follows what is picked, closing when anything else is.
+        let verb = simulators.isEmpty || parts.count > 1 ? "정리하면" : "끄면"
         return RunBar(
             actionTitle: "정리…",
             canRun: run == nil,
@@ -312,7 +301,7 @@ struct MemoryScreen: View {
                 Text("약 " + bytes.memoryText)
                     .font(Theme.numeral(20))
                     .monospacedDigit()
-                Text(parts.joined(separator: " · ") + " · 지금 차지한 메모리")
+                Text(parts.joined(separator: " · ") + "를 \(verb)")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -378,7 +367,7 @@ struct MemoryScreen: View {
             if !apps.isEmpty { parts.append("앱 \(closed)개 종료") }
             if !orphans.isEmpty { parts.append("개발 도구 \(ended)개 종료") }
             if !sessions.isEmpty { parts.append("AI 세션 \(finished)개 끝남") }
-            if let before, let after = SystemReader.memory()?.used, before > after { parts.append("메모리 \((before - after).memoryText) 줄어듦 (전후 측정)") }
+            if let before, let after = SystemReader.memory()?.used, before > after { parts.append("메모리 \((before - after).memoryText) 줄어듦") }
             withAnimation(reduceMotion ? nil : .smooth) { run?.outcome = parts.joined(separator: " · ") }
             system.refreshAll()
         }
@@ -393,7 +382,7 @@ struct MemoryScreen: View {
 
     private func compositionCard(_ memory: MemoryUsage) -> some View {
         Card {
-            CardHeader("메모리 구성", symbol: "memorychip") {
+            CardHeader("메모리 구성", symbol: "memorychip", info: Self.compositionInfo) {
                 if let pressure = memory.pressure { StatusTag(pressure).font(.callout) }
             }
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -405,23 +394,33 @@ struct MemoryScreen: View {
             }
             SegmentBar(segments: memory.segments, height: 22)
             AdaptiveGrid(minimumColumnWidth: 220, maximumColumns: 3, spacing: 12, fillsRows: false) {
-                LegendRow(.blue, title: "앱 메모리", value: memory.app.memoryText, note: "실행 중인 앱이 쓰는 메모리")
-                LegendRow(.pink, title: "고정 메모리", value: memory.wired.memoryText, note: "macOS가 늘 붙잡아 두는 메모리")
-                LegendRow(.indigo, title: "압축됨", value: memory.compressed.memoryText, note: "자리를 아끼려고 압축해 둔 메모리")
-                LegendRow(.gray, title: "캐시된 파일", value: memory.cached.memoryText, note: "필요하면 바로 비울 수 있는 메모리")
+                LegendRow(.blue, title: "앱 메모리", value: memory.app.memoryText)
+                LegendRow(.pink, title: "고정 메모리", value: memory.wired.memoryText)
+                LegendRow(.indigo, title: "압축됨", value: memory.compressed.memoryText)
+                LegendRow(.gray, title: "캐시된 파일", value: memory.cached.memoryText)
                 LegendRow(.quaternary, title: "여유", value: memory.free.memoryText)
                 if memory.other > 0 {
-                    LegendRow(.tertiary, title: "기타", value: memory.other.memoryText, note: "위 항목으로 나누지 못한 나머지")
+                    LegendRow(.tertiary, title: "기타", value: memory.other.memoryText)
                 }
             }
             if let pressure = memory.pressure {
                 Text(pressure.advice).font(.callout).fixedSize(horizontal: false, vertical: true)
             }
-            Text("사용 중 = 앱 메모리 + 고정 메모리 + 압축됨. 활성 상태 보기(Activity Monitor)와 같은 방식으로 계산한 근사값입니다.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
         }
     }
+
+    /// The composition card's ⓘ: what each part is, how "사용 중" adds up, and what swap is.
+    static let compositionInfo = """
+        앱 메모리: 실행 중인 앱이 쓰는 메모리
+        고정 메모리: macOS가 늘 붙잡아 두는 메모리
+        압축됨: 자리를 아끼려고 압축해 둔 메모리
+        캐시된 파일: 필요하면 바로 비울 수 있는 메모리
+        기타: 위 항목으로 나누지 못한 나머지
+
+        사용 중은 앱 메모리, 고정 메모리, 압축된 메모리를 더한 값입니다. 활성 상태 보기와 같은 방식입니다.
+
+        스왑은 메모리가 모자라 디스크로 내보낸 양입니다. 늘수록 앱이 느려질 수 있습니다.
+        """
 
     private func swapCard(_ memory: MemoryUsage) -> some View {
         Card {
@@ -438,11 +437,12 @@ struct MemoryScreen: View {
                     BarSegment("free", Double(memory.swapTotal > memory.swapUsed ? memory.swapTotal - memory.swapUsed : 0), .fillQuaternary),
                 ], height: 10)
             }
-            Text(memory.swapTotal > 0 ? "메모리가 모자라 디스크로 내보낸 양입니다. 늘수록 앱이 느려질 수 있습니다." : "메모리가 충분해서 디스크로 내보낸 메모리가 없습니다.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Text("압축된 메모리 \(memory.compressed.memoryText)").font(.callout).foregroundStyle(.secondary)
+            if memory.swapTotal == 0 {
+                Text("메모리가 충분해서 디스크로 내보낸 메모리가 없습니다.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }

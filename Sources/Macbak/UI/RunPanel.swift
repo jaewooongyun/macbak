@@ -47,7 +47,7 @@ struct RunWording {
     let symbol: String
 
     static let cleanup = RunWording(running: "지우는 중…", finished: "정리 끝", note: "휴지통을 거치지 않고 지웁니다", symbol: "eraser")
-    static let memoryCleanup = RunWording(running: "정리하는 중…", finished: "정리 끝", note: "시뮬레이터는 끄고, 앱에는 정상 종료를 요청합니다",
+    static let memoryCleanup = RunWording(running: "정리하는 중…", finished: "정리 끝", note: "시뮬레이터는 끄고 앱에는 정상 종료를 요청합니다",
                                           symbol: "memorychip")
     static let shutdownSimulators = RunWording(running: "시뮬레이터를 끄는 중…", finished: "끄기 끝", note: "기기와 데이터는 그대로, 실행 중이던 앱만 닫힘",
                                                symbol: "power")
@@ -223,7 +223,8 @@ private struct StepRow: View {
                 }
             }
             .frame(width: 20, height: 20)
-            Text(step.name).lineLimit(1)
+            // Cut in the middle: names that differ only at their end (a cache's folder) stay apart in a narrow panel.
+            Text(step.name).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 8)
             if case .problem(let reason) = state {
                 Text(reason).foregroundStyle(.orange).lineLimit(1)
@@ -246,7 +247,7 @@ private struct StepRow: View {
         }
         .font(.callout)
         .opacity(state == .waiting ? 0.55 : 1)
-        .help(state.problemText ?? "")
+        .help(state.problemText.map { "\(step.name): \($0)" } ?? step.name)
     }
 }
 

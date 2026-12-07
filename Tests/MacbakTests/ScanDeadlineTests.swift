@@ -79,7 +79,7 @@ import Testing
             let rows = coordinator.candidates[.projects] ?? []
             if budget == .zero {
                 #expect(counts.of("reprove") == 0 && rows.isEmpty)
-                #expect(coordinator.discovery?.partial == true && coordinator.discovery?.skipped.contains("시간이 다 돼 판정하지 못한 폴더 1곳") == true)
+                #expect(coordinator.discovery?.partial == true && coordinator.discovery?.skipped.contains("시간이 다 돼 확인하지 못한 폴더 1곳") == true)
             } else {
                 #expect(counts.of("reprove") == 1 && rows.contains { $0.targets.first?.path.lastPathComponent == "app-x" })
                 #expect(coordinator.discovery?.skipped.contains { $0.hasPrefix("시간이 다 돼") } == false)

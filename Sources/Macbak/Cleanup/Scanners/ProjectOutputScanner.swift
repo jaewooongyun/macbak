@@ -36,10 +36,10 @@ enum ProjectDiscovery {
     }
 
     /// Top-level folders of the home never entered, with the report's words.
-    static let excluded: [(name: String, reason: String)] = [
-        ("Library", "~/Library(일반 검사가 캐시를 봄 · iCloud·클라우드 저장소 포함)"), (".Trash", "휴지통"),
-        ("Desktop", "데스크톱(권한 창)"), ("Documents", "문서(권한 창)"), ("Downloads", "다운로드(권한 창)"),
-        ("Pictures", "사진"), ("Music", "음악"), ("Movies", "동영상"),
+    static let excluded: [(names: [String], reason: String)] = [
+        (["Library"], "~/Library(캐시는 기본 검사에서 봄)"), ([".Trash"], "휴지통"),
+        (["Desktop", "Documents", "Downloads"], "데스크톱·문서·다운로드(접근 권한이 필요해 건너뜀)"),
+        (["Pictures"], "사진"), (["Music"], "음악"), (["Movies"], "동영상"),
     ]
 
     /// Folders whose insides are another tool's store, never a project: walking them costs much and finds nothing. A build
@@ -77,7 +77,7 @@ enum ProjectDiscovery {
         let homeVolume = (try? home.resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier as? NSObject
         var result = Result(skipped: excluded.map(\.reason))
         var counts: [String: Int] = [:]
-        let skipNames = Set(excluded.map { PathKey.fold($0.name) })
+        let skipNames = Set(excluded.flatMap(\.names).map(PathKey.fold))
         var stack: [URL] = []
         var gitRoots: [URL] = []
         // Folders only: files are never what it looks for. A link is counted and never followed.
@@ -98,7 +98,7 @@ enum ProjectDiscovery {
                 break
             }
             guard let values = try? folder.resourceValues(forKeys: Set(keys)) else { continue }
-            if values.isPackage == true { counts["앱·패키지 묶음", default: 0] += 1; continue }
+            if values.isPackage == true { counts["앱 번들", default: 0] += 1; continue }
             if let homeVolume, (values.volumeIdentifier as? NSObject).map({ !$0.isEqual(homeVolume) }) ?? true {
                 counts["다른 볼륨", default: 0] += 1
                 continue
@@ -150,7 +150,7 @@ enum ProjectOutputScanner {
     typealias Judge = @Sendable (TargetGrant, TargetGrant.Inputs) -> (refusal: String?, facts: TreeFacts)
 
     /// The refusal of a folder reached after the expanded scan's deadline; the coordinator counts these rather than list them.
-    static let outOfTime = "시간이 다 돼 판정하지 못했습니다"
+    static let outOfTime = "시간이 다 돼 확인하지 못했습니다"
 
     /// Each cache is judged as the usual scan would first. Only when an alarm kept it, and the caller allows re-proving,
     /// it is judged again with the package proof re-proven. One that passes the first way is ticked to begin with in the
@@ -178,7 +178,7 @@ enum ProjectOutputScanner {
             var row = CleanupCandidate(
                 id: "project.derivedData." + PathKey.fold(path),
                 name: "\(project) · \(workspace?.deletingPathExtension().lastPathComponent ?? folder.lastPathComponent) (프로젝트 안 Xcode 캐시)",
-                detail: ScanSupport.display(path, home: context.home) + " · 표준 위치 밖 · " + ScanSupport.ago(judged.facts.newest, now: context.now),
+                detail: ScanSupport.display(path, home: context.home) + " · Xcode 기본 위치 밖 · " + ScanSupport.ago(judged.facts.newest, now: context.now),
                 symbol: "hammer", bytes: judged.facts.bytes, evidence: evidence, lowerBound: !judged.facts.isComplete,
                 targets: [CleanupTarget(path: folder, root: folder.deletingLastPathComponent(), identity: FileIdentity.of(path),
                                         action: .removeItem, grant: grant)],
@@ -206,7 +206,7 @@ enum ProjectOutputScanner {
             var row = CleanupCandidate(
                 id: "project.artifact." + ProjectDiscovery.key(artifact.folder),
                 name: "\(artifact.project.lastPathComponent) · \(artifact.folder.lastPathComponent)",
-                detail: ScanSupport.display(path, home: context.home) + " · git이 무시하는 빌드 산출물 · " + ScanSupport.ago(judged.facts.newest, now: context.now),
+                detail: ScanSupport.display(path, home: context.home) + " · " + ScanSupport.ago(judged.facts.newest, now: context.now),
                 symbol: "shippingbox", bytes: judged.facts.bytes, evidence: evidence, lowerBound: !judged.facts.isComplete,
                 targets: [CleanupTarget(path: artifact.folder, root: artifact.folder.deletingLastPathComponent(), identity: FileIdentity.of(path),
                                         action: .removeItem, grant: grant)],
@@ -226,7 +226,7 @@ enum ProjectOutputScanner {
             var evidence = Evidence(verified: true, inUse: false, regenerable: true)
             evidence.protectedReason = judged.refusal
             evidence.downloadCost = true
-            evidence.costReason = "npm install 로 다시 받습니다 · 직접 고친 내용은 사라집니다."
+            evidence.costReason = "npm install로 다시 받습니다. 직접 고친 내용은 사라집니다."
             let path = folder.path(percentEncoded: false)
             var row = CleanupCandidate(
                 id: "project.nodeModules." + ProjectDiscovery.key(folder),
@@ -280,14 +280,14 @@ enum NodeModules {
         let project = folder.deletingLastPathComponent()
         var info = stat()
         if lstat(folder.path(percentEncoded: false), &info) != 0 || info.st_mode & S_IFMT == S_IFLNK { return ("링크이거나 읽을 수 없습니다", facts) }
-        guard case .object = manifest(project) else { return ("package.json 을 읽지 못했습니다", facts) }
+        guard case .object = manifest(project) else { return ("package.json을 읽지 못했습니다", facts) }
         let has = { (folder: URL, name: String) in FileManager.default.fileExists(atPath: folder.appending(path: name).path(percentEncoded: false)) }
         for (index, place) in chain(project, home: inputs.home).enumerated() {
             if patchFolders.contains(where: { has(place, $0) }) { return ("직접 고친 패키지 기록이 있습니다", facts) }
             let pnpm = (try? String(contentsOf: place.appending(path: "pnpm-workspace.yaml"), encoding: .utf8)) ?? ""
             if pnpm.contains("patchedDependencies") { return ("직접 고친 패키지 기록이 있습니다", facts) }
             switch manifest(place) {
-            case .unreadable: return ("package.json 을 읽지 못했습니다", facts)
+            case .unreadable: return ("package.json을 읽지 못했습니다", facts)
             case .object(let object):
                 if object["patchedDependencies"] != nil || (object["pnpm"] as? [String: Any])?["patchedDependencies"] != nil {
                     return ("직접 고친 패키지 기록이 있습니다", facts)

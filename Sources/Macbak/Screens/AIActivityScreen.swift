@@ -18,9 +18,6 @@ struct AIActivityScreen: View {
                 }
                 .riseIn(1)
                 processesCard.riseIn(2)
-                Label("프로세스는 이름과 경로만, 세션은 파일 이름과 수정 시각만, 작업은 상태 값만 읽습니다. 대화 내용은 읽지 않습니다.", systemImage: "lock")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
             }
             .readableColumn()
         }
@@ -42,18 +39,39 @@ struct AIActivityScreen: View {
 
     private var nowCard: some View {
         Card {
-            CardHeader("지금 AI", symbol: "waveform") {
-                Freshness(date: monitor.processSampledAt, cadence: "2초마다")
+            CardHeader("지금 AI", symbol: "waveform", info: Self.nowInfo) {
+                Freshness(date: monitor.processSampledAt)
             }
             AdaptiveGrid(minimumColumnWidth: 130, maximumColumns: 4, spacing: 12) {
                 MetricView(value: "\(monitor.tools.count)개", caption: "실행 중인 도구")
                 MetricView(value: "\(monitor.totalSessions)개", caption: "세션")
-                MetricView(value: monitor.totalCPU.percentText, caption: "CPU · 코어 1개 = 100%")
+                MetricView(value: monitor.totalCPU.percentText, caption: "CPU")
                 MetricView(value: monitor.totalMemory.memoryText, caption: "메모리")
             }
             VendorCPUChart().frame(height: 140)
+            if !offTools.isEmpty {
+                Text("꺼진 도구: " + offTools.map(\.name).joined(separator: ", ")).font(.callout).foregroundStyle(.secondary)
+            }
         }
     }
+
+    /// Tools listed below for what they left behind, though no process of theirs was in the latest complete sample. A
+    /// missing usage reading alone does not mean a tool is off: a tool is running once any process of it was seen.
+    private var offTools: [AITool] {
+        guard let running = monitor.runningToolIDs else { return [] }
+        return AITool.catalog.filter { isVisible($0) && !running.contains($0.id) }
+    }
+
+    /// The now card's ⓘ: how often it reads, what CPU and "대기" mean, and what it reads.
+    static let nowInfo = """
+        2초마다 갱신합니다.
+
+        CPU는 코어 1개를 다 쓰면 100%입니다.
+
+        백그라운드 작업의 대기는 입력이나 사용량 한도를 기다리는 작업입니다.
+
+        대화 내용은 읽지 않습니다. 프로세스 이름과 경로, 세션 파일 이름과 수정 시각, 작업 상태만 읽습니다.
+        """
 
     private var processesCard: some View {
         Card {
@@ -116,13 +134,10 @@ private struct ToolActivity: View {
                     StatusTag(title: usage.sessions > 0 ? "세션 \(usage.sessions)개" : "실행 중", symbol: "circle.fill", tint: .green)
                         .font(.callout)
                         .imageScale(.small)
-                } else {
-                    Text("꺼짐").font(.callout).foregroundStyle(.secondary)
                 }
             }
             if let stats = monitor.activity?.sessions[tool.id] {
                 ActivityLadder(stats: stats)
-                Text(logSummary(stats)).font(.callout).foregroundStyle(.secondary)
             }
             if let jobs = monitor.activity?.jobs[tool.id] {
                 // One line when it fits; then the title above the dots; in a narrow card, one dot per line.
@@ -153,19 +168,12 @@ private struct ToolActivity: View {
     private func dots(_ jobs: JobStats) -> some View {
         LegendDot(color: .green, text: "실행 \(jobs.running)").fixedSize()
         if jobs.waiting > 0 {
-            LegendDot(color: .yellow, text: "대기 \(jobs.waiting)").fixedSize().help("입력이나 사용량 한도를 기다리는 작업")
+            LegendDot(color: .yellow, text: "대기 \(jobs.waiting)").fixedSize()
         }
         LegendDot(color: .gray, text: "끝남 \(jobs.finished)").fixedSize()
         if jobs.unknown > 0 {
-            LegendDot(color: .orange, text: "모름 \(jobs.unknown)").fixedSize().help("state.json이 없거나 읽을 수 없는 작업 · 0으로 세지 않음")
+            LegendDot(color: .orange, text: "확인 못 함 \(jobs.unknown)").fixedSize()
         }
-    }
-
-    private func logSummary(_ stats: SessionStats) -> String {
-        var parts = ["대화 \(stats.logs)개"]
-        if stats.projects > 0 { parts.append("프로젝트 \(stats.projects)개") }
-        if stats.nestedLogs > 0 { parts.append("하위 에이전트 기록 \(stats.nestedLogs)개") }
-        return parts.joined(separator: " · ")
     }
 }
 

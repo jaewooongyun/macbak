@@ -9,14 +9,11 @@ struct LoopScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.gutter) {
                 Card {
-                    CardHeader("정기 정리", symbol: "clock.arrow.circlepath") {
+                    CardHeader("정기 정리", symbol: "clock.arrow.circlepath", info: Self.info) {
                         Toggle("정기 정리", isOn: $loop.enabled)
                             .toggleStyle(.switch)
                             .labelsHidden()
                     }
-                    Text("정해진 시각마다 이 Mac을 검사하고 얕은 정리를 합니다. 규칙이 다시 생긴다고 확인한 캐시만 지우고, 골라서 지울 것과 지우면 안 되는 것은 건드리지 않습니다. 지우기 직전 검사는 직접 누를 때와 같습니다.")
-                        .font(.body)
-                        .foregroundStyle(.secondary)
                     Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 12) {
                         GridRow {
                             Text("시각").font(.body)
@@ -36,26 +33,26 @@ struct LoopScreen: View {
                         }
                     }
                     .disabled(!loop.enabled)
-                    StatusTag(title: nextRunText, symbol: loop.enabled ? "calendar.badge.clock" : "pause.circle", tint: .secondary)
-                        .font(.body)
-                        .contentTransition(.numericText())
-                        .animation(reduceMotion ? nil : .smooth, value: nextRunText)
-                    Text("앱이 실행 중인 동안 동작합니다. 창을 닫거나 메뉴 막대에서 숨겨도 계속 실행되고, 앱을 종료하면 멈춥니다. Mac이 잠들어 놓친 점검은 깨어난 뒤 한 번만 실행합니다.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                    // Off, the switch above already says so.
+                    if let nextRunText {
+                        StatusTag(title: nextRunText, symbol: "calendar.badge.clock", tint: .secondary)
+                            .font(.body)
+                            .contentTransition(.numericText())
+                            .animation(reduceMotion ? nil : .smooth, value: nextRunText)
+                    }
                     Divider()
                     Toggle("로그인할 때 Macbak 열기", isOn: loginBinding)
                         .font(.body)
                     if let error = loop.loginItemError {
                         Text("로그인 항목을 바꾸지 못했습니다: \(error)").font(.callout).foregroundStyle(.secondary)
                     } else if loop.loginItemStatus == .requiresApproval {
-                        Text("시스템 설정 → 일반 → 로그인 항목에서 허용해 주세요.").font(.callout).foregroundStyle(.secondary)
+                        Text("시스템 설정 > 일반 > 로그인 항목에서 허용해 주세요.").font(.callout).foregroundStyle(.secondary)
                     }
                 }
                 .riseIn(0)
 
                 Card {
-                    CardHeader("점검 기록", symbol: "list.bullet.rectangle") {
+                    CardHeader("정리 기록", symbol: "list.bullet.rectangle") {
                         Button("기록 지우기") {
                             withAnimation(reduceMotion ? nil : .smooth) { loop.clearHistory() }
                         }
@@ -68,7 +65,7 @@ struct LoopScreen: View {
                         .disabled(loop.isChecking)
                     }
                     if loop.history.isEmpty {
-                        Text("아직 점검한 기록이 없습니다.").font(.body).foregroundStyle(.secondary)
+                        Text("아직 정리한 기록이 없습니다.").font(.body).foregroundStyle(.secondary)
                     } else {
                         VStack(spacing: 0) {
                             ForEach(loop.history) { run in
@@ -86,8 +83,15 @@ struct LoopScreen: View {
         .softScrollEdges()
     }
 
-    private var nextRunText: String {
-        guard let next = loop.nextRun else { return "정기 정리가 꺼져 있습니다" }
+    /// The card's ⓘ: what the loop deletes, and when it runs.
+    static let info = """
+        정해진 시각에 이 Mac을 검사하고 규칙으로 다시 생긴다고 확인한 캐시만 지웁니다. 메뉴 막대의 즉시 정리와 같은 범위이고 지우기 직전 확인도 같습니다.
+
+        Macbak이 실행 중일 때만 돕니다. 창을 닫거나 메뉴 막대에서 숨겨도 계속 돌고 앱을 종료하면 멈춥니다. 잠자기로 놓친 정리는 깨어난 뒤 한 번만 합니다.
+        """
+
+    private var nextRunText: String? {
+        guard let next = loop.nextRun else { return nil }
         let when = next.formatted(.dateTime.month().day().weekday(.abbreviated).hour().minute())
         return "다음 정리 \(when) · \(next.formatted(.relative(presentation: .numeric)))"
     }

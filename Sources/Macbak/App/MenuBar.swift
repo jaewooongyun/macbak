@@ -87,7 +87,7 @@ struct MenuBarPanel: View {
                     switchOff(confirmingSimulators)
                 }
             } else if confirmingTrash {
-                PanelConfirm(title: "휴지통을 비웁니다", note: "Finder에 비우기를 요청합니다. 휴지통의 모든 파일이 지워지고 되돌릴 수 없습니다. 처음 한 번은 macOS가 Macbak이 Finder를 제어해도 되는지 묻습니다.",
+                PanelConfirm(title: "휴지통을 비웁니다", note: "Finder에 비우기를 요청합니다. 휴지통의 파일이 모두 지워지고 되돌릴 수 없습니다. 처음 한 번은 macOS가 Macbak의 Finder 제어를 허락할지 묻습니다.",
                              rows: [], total: "늘어난 공간은 비운 뒤 잽니다", action: "비우기", cancel: dismissPopup) {
                     emptyTrash()
                 }
@@ -111,7 +111,6 @@ struct MenuBarPanel: View {
                 Text("\(reading.map { "\($0.bpm)" } ?? "–") BPM · \(reading?.mood.title ?? "재는 중")")
                     .font(.callout).foregroundStyle(.secondary).monospacedDigit()
             }
-            .help(PulseReading.explanation)
             HStack(alignment: .center, spacing: 12) {
                 ConcentricVitalRings(vitals: system.vitals, pressure: pressure)
                 VitalReadouts(sample: system.vitals.last, pressure: pressure)
@@ -149,7 +148,7 @@ struct MenuBarPanel: View {
     private var aiModule: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                ModuleTitle("AI 사용량", symbol: Screen.aiActivity.symbol)
+                ModuleTitle("AI 활동", symbol: Screen.aiActivity.symbol)
                 Spacer(minLength: 8)
                 if ai.processSampledAt != nil {
                     Text("세션 \(ai.totalSessions)개 · 도구 \(ai.tools.count)개").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
@@ -224,14 +223,15 @@ struct MenuBarPanel: View {
         }
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Label("얕은 정리", systemImage: "bolt").font(.body.weight(.medium))
+                Label("즉시 정리", systemImage: "bolt").font(.body.weight(.medium))
+                InfoButton(text: Self.shallowInfo(coordinator.ages))
                 Spacer(minLength: 8)
                 Text(status).font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
-            Text("규칙이 다시 생긴다고 확인한 캐시만, 확인 없이 바로 지웁니다.")
+            // The one warning kept on screen: this button deletes with no list to confirm.
+            Text("묻지 않고 바로 지웁니다.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
             Group {
                 if scanning {
                     ProgressView().controlSize(.small).frame(maxWidth: .infinity)
@@ -242,7 +242,7 @@ struct MenuBarPanel: View {
                     .glassAction()
                 } else {
                     Button { performCleanup(items) } label: {
-                        Text(items.isEmpty ? "지금 바로 지울 것 없음" : "즉시 정리 · \(bytes.diskText)").frame(maxWidth: .infinity)
+                        Text(items.isEmpty ? "지금 바로 지울 것 없음" : "지금 정리 · \(bytes.diskText)").frame(maxWidth: .infinity)
                     }
                     .prominentAction()
                     .disabled(items.isEmpty || runner.isRunning || popupShown)
@@ -250,14 +250,21 @@ struct MenuBarPanel: View {
             }
             .controlSize(.large)
         }
-        .help(Self.shallowHelp(coordinator.ages))
     }
 
-    /// What the immediate clean-up takes, in the ages picked in Settings.
-    static func shallowHelp(_ ages: CleanupAges) -> String {
-        "\(ages.appCache)일 넘게 안 쓴 앱 캐시 중 규칙이 알아보는 것(앱·컨테이너·Chromium 앱), \(ages.buildCache)일 넘게 안 쓴 Xcode 빌드 캐시, "
-            + "\(ages.deviceSupportShallow)일 넘게 안 쓴 기기 지원 파일, \(ages.logs)일 넘은 로그, AI 도구가 다시 만드는 캐시, "
-            + "내려받지 않고 다시 만드는 개발 도구 캐시. 시뮬레이터는 넣지 않습니다. 정기 정리도 같은 것만 지웁니다. 기간은 설정의 '정리 기준'에서 바꿉니다."
+    /// The immediate clean-up's ⓘ: what it takes, in the ages picked in Settings.
+    static func shallowInfo(_ ages: CleanupAges) -> String {
+        """
+        지우는 것:
+        · \(ages.appCache)일 넘게 안 쓴 앱 캐시 중 규칙이 알아보는 것(앱·컨테이너·Chromium 앱)
+        · \(ages.buildCache)일 넘게 안 쓴 Xcode 빌드 캐시
+        · \(ages.deviceSupportShallow)일 넘게 안 쓴 기기 지원 파일
+        · \(ages.logs)일 넘은 로그
+        · AI 도구가 다시 만드는 캐시
+        · 내려받기 없이 다시 만들어지는 개발 도구 캐시
+
+        시뮬레이터는 지우지 않습니다. 정기 정리도 같은 범위입니다. 기간은 설정 > 정리 기준에서 바꿉니다.
+        """
     }
 
     /// What only the dashboard offers — rows that need a choice or that no curated source vouches for — and what the
@@ -270,15 +277,15 @@ struct MenuBarPanel: View {
         case .exploring(let done, let total, _): "기기 AI가 살펴보는 중 \(done)/\(total)"
         default:
             if coordinator.scannedAt == nil {
-                "대시보드에서 하나씩 보고 고릅니다"
+                "디스크 화면에서 하나씩 보고 고릅니다"
             } else if more.isEmpty {
                 "더 고를 것 없음"
             } else {
                 "\(more.count)개 · \(bytes.diskText)" + (suggested > 0 ? " · 기기 AI 제안 \(suggested)개" : "")
             }
         }
-        return ActionRow(symbol: "square.stack.3d.up", title: "깊은 정리", detail: detail) {
-            Button("대시보드") { openDashboard(.disk) }
+        return ActionRow(symbol: "square.stack.3d.up", title: "골라서 정리", detail: detail) {
+            Button("디스크 화면 열기") { openDashboard(.disk) }
                 .disabled(popupShown)
         }
     }
@@ -292,7 +299,7 @@ struct MenuBarPanel: View {
 
     /// The Trash, emptied by Finder on request. Its size stays unknown beforehand: macOS keeps the Trash private.
     private var trashRow: some View {
-        ActionRow(symbol: "trash", title: "휴지통", detail: "Finder가 비움 · 되돌릴 수 없음") {
+        ActionRow(symbol: "trash", title: "휴지통") {
             Button("비우기…") { withAnimation(reduceMotion ? nil : Theme.morph) { confirmingTrash = true } }
                 .disabled(popupShown)
         }
@@ -547,7 +554,7 @@ private struct ModuleTitle: View {
 private struct ActionRow<Action: View>: View {
     let symbol: String
     let title: String
-    let detail: String
+    var detail: String?
     @ViewBuilder let action: Action
 
     var body: some View {
@@ -557,7 +564,7 @@ private struct ActionRow<Action: View>: View {
                 .frame(width: 20)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.body.weight(.medium))
-                Text(detail).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                if let detail { Text(detail).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
             }
             Spacer(minLength: 8)
             action

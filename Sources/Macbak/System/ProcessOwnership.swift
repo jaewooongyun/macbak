@@ -26,12 +26,13 @@ enum ProcessOwnership {
         /// Helpers added; `unread` processes in the apps' groups had no readable memory.
         case measured(unread: Int)
 
-        /// The memory list's note on what its figures include.
-        var note: String {
+        /// The memory list's head: why only each app's own process was counted, or that some could not be read; nil
+        /// when there is nothing to say.
+        var note: String? {
             switch self {
-            case .off: "앱 본체 프로세스 기준"
+            case .off: nil
             case .unknown(let reason): reason
-            case .measured(let unread): unread > 0 ? "보조 프로세스 포함 · 일부 확인 못 함" : "보조 프로세스 포함"
+            case .measured(let unread): unread > 0 ? "일부 확인 못 함" : nil
             }
         }
     }
@@ -61,8 +62,8 @@ enum ProcessOwnership {
     /// The apps with their helpers' memory added, heaviest in total first; unchanged, with the reason, when the processes
     /// could not all be listed or this macOS has no way to tell whose they are.
     static func apply(_ apps: [AppMemory], snapshot: ProcessSnapshot?, owners: Owners?) -> (apps: [AppMemory], state: State) {
-        guard let snapshot, !snapshot.truncated else { return (apps, .unknown("프로세스 목록을 다 읽지 못해 앱 본체만 잽니다")) }
-        guard let owners else { return (apps, .unknown("이 macOS 에서는 보조 프로세스를 앱에 묶지 못해 앱 본체만 잽니다")) }
+        guard let snapshot, !snapshot.truncated else { return (apps, .unknown("프로세스 목록을 다 읽지 못해 앱의 주 프로세스만 잽니다")) }
+        guard let owners else { return (apps, .unknown("이 macOS에서는 보조 프로세스를 앱별로 묶을 수 없어 주 프로세스만 잽니다")) }
         let members = members(owners, apps: Set(apps.map(\.id)))
         var unread = 0
         let summed = apps.map { app -> AppMemory in

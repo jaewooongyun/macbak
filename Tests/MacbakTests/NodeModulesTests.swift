@@ -137,7 +137,7 @@ import Testing
         let executor = fixtureExecutor(roots: [], audit: box.root.appending(path: "audit.jsonl")) { $0.home = box.root }
         let report = await executor.run(rows) { _ in }
         let outcomes = Dictionary(uniqueKeysWithValues: report.items.map { ($0.name.components(separatedBy: " ·").first ?? "", $0.outcome) })
-        #expect(outcomes["gone"] == .skipped("package.json 을 읽지 못했습니다"))
+        #expect(outcomes["gone"] == .skipped("package.json을 읽지 못했습니다"))
         #expect(outcomes["patched"] == .skipped("직접 고친 패키지 기록이 있습니다"))
         #expect(outcomes["kept"] == .deleted)
         #expect(FileManager.default.fileExists(atPath: box.root.appending(path: "dev/gone/node_modules").path))

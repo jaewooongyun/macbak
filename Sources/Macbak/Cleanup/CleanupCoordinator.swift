@@ -92,7 +92,7 @@ final class CleanupCoordinator {
     @ObservationIgnored private var pendingReproofs: [CleanupCandidate]?
     /// Looks at the rows the rules could not tell, after each scan.
     let explorer: CacheExplorer
-    /// The disk summary: the dashboard asks it through `summarize` and `--scan-report` once; the loop and the menu bar never.
+    /// The disk summary: `--scan-report` asks it once; the screens, the loop and the menu bar never.
     let narrator: DiskNarrator
     /// Looks at a folder nothing could tell when a person asks (`ask`), and proposes a rule.
     let advisor: RuleAdvisor
@@ -296,7 +296,7 @@ final class CleanupCoordinator {
                 var found = discovery
                 if rows.count < judged.count {
                     found.partial = true
-                    found.skipped.append("시간이 다 돼 판정하지 못한 폴더 \(judged.count - rows.count)곳")
+                    found.skipped.append("시간이 다 돼 확인하지 못한 폴더 \(judged.count - rows.count)곳")
                 }
                 // Both sides resolved: listed folders end in "/", resolved ones do not.
                 let key = { (url: URL) in PathKey.fold(PathGuard.realPath(url) ?? url.path(percentEncoded: false)) }
@@ -380,14 +380,6 @@ final class CleanupCoordinator {
         while case .exploring = explorer.phase, Date.now < deadline {
             do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
         }
-    }
-
-    /// Asks for the disk summary once no scan runs and the explorer is done, so the summary never holds the model while
-    /// rows wait on the explorer. `brief` is read after that wait, from the rows as they are then.
-    func summarize(_ brief: () -> DiskNarrator.Brief?) async {
-        await settled()
-        guard !Task.isCancelled, !explorer.isExploring, let brief = brief() else { return }
-        await narrator.narrate(brief)
     }
 
     /// The rows the advisor may still be asked about: nothing could tell them, and they have no answer for the names

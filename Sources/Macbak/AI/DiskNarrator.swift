@@ -4,9 +4,9 @@ import Observation
 import FoundationModels
 #endif
 
-/// A short summary of the disk above the clean-up board. The code measures every fact and writes every sentence and
-/// number in it; the on-device model only picks which true headline leads and which facts follow.
-/// - Important: The summary never changes a verdict or a tick. Only the dashboard asks for it, never the loop or the
+/// A short summary of the disk for the scan report. The code measures every fact and writes every sentence and number
+/// in it; the on-device model only picks which true headline leads and which facts follow.
+/// - Important: The summary never changes a verdict or a tick. Only the scan report asks for it, never the loop or the
 ///   menu bar.
 /// - Note: Without the model, or when it fails or runs out of time, the code's own pick (the template) shows.
 @MainActor
@@ -80,24 +80,15 @@ final class DiskNarrator {
     private(set) var answer: Answer?
     @ObservationIgnored private let slot: ModelSlot
     @ObservationIgnored private let choose: @Sendable (Brief) async -> Choice?
-    /// For snapshots: one fixed pick for any brief, and the model is never asked.
-    @ObservationIgnored private let fixture: Choice?
 
     init(slot: ModelSlot = .shared, choose: @escaping @Sendable (Brief) async -> Choice? = DiskNarrator.ask) {
         self.slot = slot
         self.choose = choose
-        fixture = nil
-    }
-
-    init(fixture: Choice) {
-        slot = ModelSlot()
-        choose = { _ in nil }
-        self.fixture = fixture
     }
 
     /// What to show for `brief` now: the model's pick when it answered for this key, otherwise the template.
     func narration(for brief: Brief) -> Narration {
-        guard let choice = fixture ?? (answer?.key == brief.key ? answer?.choice : nil) else { return Self.template(brief) }
+        guard let choice = answer?.key == brief.key ? answer?.choice : nil else { return Self.template(brief) }
         return Self.assembled(choice, brief)
     }
 
@@ -106,7 +97,7 @@ final class DiskNarrator {
     ///   deadline or failed, it records that, and the template stays until the key changes.
     func narrate(_ brief: Brief) async {
         let key = brief.key
-        guard fixture == nil, answer?.key != key else { return }
+        guard answer?.key != key else { return }
         let choose = choose
         let picked = await slot.run(.low, deadline: Self.deadline) { await choose(brief) }
         guard !Task.isCancelled else { return }
@@ -150,7 +141,7 @@ final class DiskNarrator {
                               weight: row.bytes))
         }
         if !unsure.isEmpty {
-            facts.append(Fact(id: .unsure, text: "판단할 근거가 부족해 지키는 것 \(unsure.count)개, \(sum(unsure).diskText)",
+            facts.append(Fact(id: .unsure, text: "무엇인지 몰라 남겨 둔 것 \(unsure.count)개, \(sum(unsure).diskText)",
                               prompt: "Kept because nothing showed what it is: \(unsure.count) items, \(sum(unsure).diskText)", weight: sum(unsure)))
         }
         if let environment, !environment.kinds.isEmpty {

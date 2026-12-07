@@ -8,7 +8,6 @@ struct AIStorageScreen: View {
         CleanupBoard(
             candidates: storage.report?.candidates ?? [],
             title: "정리 후보",
-            note: "실제 폴더를 검사해 크기와 판정을 보여 줍니다. 정리한 파일은 되돌릴 수 없고, 대화 기록은 표시만 합니다. 끝난 작업 임시 파일은 디스크 화면에서 골라 지울 수 있습니다.",
             scanning: storage.scanning,
             onFinished: { Task { await storage.scan(using: monitor) } }
         ) { _ in
@@ -21,7 +20,7 @@ struct AIStorageScreen: View {
 
     private var summaryCard: some View {
         Card {
-            CardHeader("AI 데이터", symbol: Screen.aiStorage.symbol) {
+            CardHeader("AI 데이터", symbol: Screen.aiStorage.symbol, info: Self.info) {
                 if storage.scanning {
                     ProgressView().controlSize(.small)
                     Text("검사하는 중…").font(.callout).foregroundStyle(.secondary)
@@ -40,16 +39,45 @@ struct AIStorageScreen: View {
                 SegmentBar(segments: report.totals.map { BarSegment($0.id, Double($0.bytes), $0.tint) }, height: 22)
                 AdaptiveGrid(minimumColumnWidth: 220, maximumColumns: 3, spacing: 12, fillsRows: false) {
                     ForEach(report.totals) { total in
-                        LegendRow(total.tint, title: total.name, value: (total.partial ? "≥ " : "") + total.bytes.diskText,
-                                  note: total.vendor?.name ?? "여러 도구가 함께 씀")
+                        let size = (total.partial ? "≥ " : "") + total.bytes.diskText
+                        LegendRow(total.tint, title: total.name, value: size)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("\(total.name), \(total.vendor?.name ?? "여러 도구가 함께 씀")")
+                            .accessibilityValue(size)
                     }
                 }
-                Text("검사 \(report.scannedAt.formatted(.relative(presentation: .named))) · \(report.duration.formatted(.number.precision(.fractionLength(1))))초 걸림 · 색은 제조사")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 14) {
+                    Text("검사 \(report.scannedAt.formatted(.relative(presentation: .named)))")
+                    Spacer(minLength: 8)
+                    // The bars' colours are the vendors'; one key instead of a vendor name under every tool.
+                    ForEach(Self.vendorKey(report.totals), id: \.name) { entry in
+                        HStack(spacing: 4) {
+                            Circle().fill(entry.tint).frame(width: 7, height: 7)
+                            Text(entry.name)
+                        }
+                    }
+                }
+                .font(.callout)
+                .foregroundStyle(.secondary)
             } else {
-                Text("AI 도구 폴더의 크기를 재고 있습니다. 파일 이름·크기·날짜만 읽습니다.").font(.body).foregroundStyle(.secondary)
+                Text("AI 도구 폴더의 크기를 재고 있습니다.").font(.body).foregroundStyle(.secondary)
             }
+        }
+    }
+
+    /// The card's ⓘ: what the scan reads, and what "≥" means.
+    static let info = """
+        AI 도구 폴더 안 파일의 이름, 크기, 날짜와 백그라운드 작업의 상태 값만 읽습니다. 대화 내용은 읽지 않습니다.
+
+        ≥는 크기를 끝까지 재지 못해 실제로는 그보다 크다는 뜻입니다.
+        """
+
+    /// Each vendor's colour once, in the bars' order; shared stores have no vendor.
+    static func vendorKey(_ totals: [AIStorageReport.Total]) -> [(name: String, tint: Color)] {
+        var seen = Set<String>()
+        return totals.compactMap { total in
+            let name = total.vendor?.name ?? "여러 도구 공용"
+            return seen.insert(name).inserted ? (name, total.tint) : nil
         }
     }
 }

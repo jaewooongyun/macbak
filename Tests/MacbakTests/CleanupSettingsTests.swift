@@ -150,7 +150,7 @@ import Testing
         ages.buildCache = 2
         ages.deviceSupportShallow = 30
         ages.logs = 60
-        let text = MenuBarPanel.shallowHelp(ages)
+        let text = MenuBarPanel.shallowInfo(ages)
         #expect(text.contains("5일 넘게 안 쓴 앱 캐시") && text.contains("2일 넘게 안 쓴 Xcode") && text.contains("30일 넘게 안 쓴 기기 지원")
             && text.contains("60일 넘은 로그"))
     }

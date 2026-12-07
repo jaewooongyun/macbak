@@ -44,8 +44,8 @@ import Testing
         _ = try box.link("dev/linked", to: target.deletingLastPathComponent())
         let found = ProjectDiscovery.walk(home: box.root)
         #expect(found.derivedData.map(\.path) == [target.path])
-        #expect(found.skipped.contains("링크 1곳") && found.skipped.contains("앱·패키지 묶음 1곳"))
-        #expect(found.skipped.contains { $0.hasPrefix("~/Library") } && found.skipped.contains("휴지통") && found.skipped.contains("문서(권한 창)"))
+        #expect(found.skipped.contains("링크 1곳") && found.skipped.contains("앱 번들 1곳"))
+        #expect(found.skipped.contains { $0.hasPrefix("~/Library") } && found.skipped.contains("휴지통") && found.skipped.contains("데스크톱·문서·다운로드(접근 권한이 필요해 건너뜀)"))
     }
 
     @Test func aWalkPastItsBudgetSaysItIsPartial() throws {
@@ -76,7 +76,7 @@ import Testing
         #expect(rows[fresh.path]?.verdict.reason == "최근에 썼습니다.")
         #expect(rows[open.path]?.verdict.reason == "지금 쓰는 파일이 있습니다")
         let lent = ProjectOutputScanner.rows([quiet], context: context, lending: .init(borrowers: [quiet.path: ["/x/.git/objects/info/alternates"]]), reprove: true)
-        #expect(lent.first?.verdict.reason == "다른 캐시가 이 캐시의 패키지 기록을 빌려 씁니다")
+        #expect(lent.first?.verdict.reason == "다른 Xcode 캐시가 이 캐시의 패키지를 함께 씁니다")
     }
 
     /// A judge that answers in turn (the last answer repeats), noting the proof mode each call asked for.
@@ -122,7 +122,7 @@ import Testing
 
     @Test func everyOtherRefusalStaysAsItWasAfterOneJudgement() throws {
         for reason in ["작업 공간 기록을 읽지 못했습니다", "Xcode 빌드 캐시 모양이 아닙니다", "다 훑지 못해 마지막 사용 시각을 모릅니다", "최근에 썼습니다.",
-                       "열린 파일을 확인하지 못했습니다", "지금 쓰는 파일이 있습니다", "다른 캐시가 이 캐시의 패키지 기록을 빌려 씁니다", ProjectOutputScanner.outOfTime] {
+                       "열린 파일을 확인하지 못했습니다", "지금 쓰는 파일이 있습니다", "다른 Xcode 캐시가 이 캐시의 패키지를 함께 씁니다", ProjectOutputScanner.outOfTime] {
             let (row, modes) = try Self.judgedRow([(reason, nil)])
             #expect(row.evidence.protectedReason == reason && !row.isSelectable && modes == [false], "\(reason)")
         }

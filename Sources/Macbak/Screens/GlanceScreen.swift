@@ -5,6 +5,7 @@ struct GlanceScreen: View {
     @Environment(SystemMonitor.self) private var system
     @Environment(AIMonitor.self) private var ai
     @Environment(AIStorage.self) private var storage
+    @Environment(CleanupCoordinator.self) private var cleanup
     @Environment(LoopScheduler.self) private var loop
     /// Opens a screen, growing it out of the tapped tile's frame.
     let open: (Screen, CGRect) -> Void
@@ -17,9 +18,8 @@ struct GlanceScreen: View {
                     if let memory = system.memory { memoryTile(memory).riseIn(1) }
                     if let disk = system.disk { diskTile(disk).riseIn(2) }
                     aiTile.riseIn(3)
-                    storageTile.riseIn(4)
-                    loopTile.riseIn(5)
-                    appsTile.riseIn(6).gridSpan(.max)
+                    loopTile.riseIn(4)
+                    appsTile.riseIn(5).gridSpan(.max)
                 }
             }
             .readableColumn()
@@ -53,13 +53,19 @@ struct GlanceScreen: View {
             }
             MeterBar(fraction: disk.usedFraction, tint: .blue)
             Text("사용 \((disk.usedFraction * 100).percentText)").font(.callout).foregroundStyle(.secondary)
-            if disk.purgeable > 0 {
-                Text("남은 공간 중 \(disk.purgeable.diskText)는 macOS가 필요할 때 비웁니다.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            if let ready = readyBytes {
+                Text("\(CleanupStatus.ready.title) \(ready.diskText)").font(.callout).foregroundStyle(.secondary)
             }
         }
+    }
+
+    /// The disk screen's "지워도 되는 것" total, from the same rows its group head counts; nil before a scan or when none.
+    private var readyBytes: Int64? {
+        // Either scan alone counts: the AI storage scan runs apart from the disk's, as the sidebar's number reads both.
+        let bytes = (cleanup.all + (storage.report?.candidates ?? []))
+            .filter { $0.verdict.status == .ready && !$0.targets.isEmpty }
+            .reduce(Int64(0)) { $0 + $1.bytes }
+        return bytes > 0 ? bytes : nil
     }
 
     private var aiTile: some View {
@@ -92,43 +98,8 @@ struct GlanceScreen: View {
         }
     }
 
-    private var storageTile: some View {
-        Tile(help: "AI 저장 공간 화면 열기", action: { open(.aiStorage, $0) }) {
-            CardHeader("정리할 수 있는 공간", symbol: Screen.aiStorage.symbol) { OpenHint() }
-            if let report = storage.report {
-                let ready = report.candidates.filter { $0.verdict.status == .ready }.reduce(0) { $0 + $1.bytes }
-                let review = report.candidates.filter { $0.verdict.status == .review }.reduce(0) { $0 + $1.bytes }
-                if ready > 0 {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(ready.diskText).font(Theme.numeral(30)).monospacedDigit()
-                        Text(CleanupStatus.ready.title).font(.callout).foregroundStyle(.secondary)
-                    }
-                    HStack(spacing: 8) {
-                        StatusTag(title: "직접 골라야 하는 데이터", symbol: CleanupStatus.review.symbol, tint: CleanupStatus.review.tint)
-                        Spacer(minLength: 8)
-                        Text(review.diskText).monospacedDigit().foregroundStyle(.secondary)
-                    }
-                    .font(.callout)
-                } else {
-                    // Nothing passed every check, so what waits for a choice is the number worth reading.
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(review.diskText).font(Theme.numeral(30)).monospacedDigit()
-                        Text("직접 골라야 하는 데이터").font(.callout).foregroundStyle(.secondary)
-                    }
-                }
-                Text("AI 도구 폴더 · \(report.scannedAt.formatted(.relative(presentation: .named))) 검사").font(.callout).foregroundStyle(.secondary)
-            } else {
-                Text(storage.scanning ? "검사하는 중…" : "아직 검사하지 않았습니다").font(.title3.weight(.semibold))
-                Text("열면 AI 도구 폴더의 크기와 판정을 확인합니다.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
     private var loopTile: some View {
-        Tile(help: "루프 화면 열기", action: { open(.loop, $0) }) {
+        Tile(help: "정기 정리 화면 열기", action: { open(.loop, $0) }) {
             CardHeader("정기 정리", symbol: Screen.loop.symbol) { OpenHint() }
             if let next = loop.nextRun {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -138,7 +109,6 @@ struct GlanceScreen: View {
                 Text("다음 정리 \(next.formatted(.relative(presentation: .named)))").font(.callout).foregroundStyle(.secondary)
             } else {
                 Text("꺼짐").font(.title3.weight(.semibold))
-                Text("정기 정리가 꺼져 있습니다").font(.callout).foregroundStyle(.secondary)
             }
             if let last = loop.lastRun {
                 Text("마지막 실행 \(last.date.formatted(.relative(presentation: .named))) · \(last.readySummary)")
@@ -150,10 +120,7 @@ struct GlanceScreen: View {
 
     private var appsTile: some View {
         Tile(help: "메모리 화면 열기", action: { open(.memory, $0) }) {
-            CardHeader("메모리를 많이 쓰는 앱", symbol: "square.stack.3d.up") {
-                Text("앱 본체 프로세스 기준").font(.callout).foregroundStyle(.secondary)
-                OpenHint()
-            }
+            CardHeader("메모리를 많이 쓰는 앱", symbol: "square.stack.3d.up") { OpenHint() }
             AppUsageList(apps: Array(system.apps.prefix(4)))
         }
     }
@@ -176,10 +143,13 @@ struct PulseHero: View {
         Card {
             layout {
                 VStack(alignment: .leading, spacing: 4) {
-                    Label {
-                        Text("맥박").font(.headline)
-                    } icon: {
-                        BeatingHeart(bpm: reading?.bpm).frame(width: 16, height: 16)
+                    HStack(spacing: 8) {
+                        Label {
+                            Text("맥박").font(.headline)
+                        } icon: {
+                            BeatingHeart(bpm: reading?.bpm).frame(width: 16, height: 16)
+                        }
+                        InfoButton(text: PulseReading.info)
                     }
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         // The column has a fixed width, so rolling digits never push the rings beside them.
@@ -189,15 +159,11 @@ struct PulseHero: View {
                     Text(reading?.mood.title ?? "재는 중").font(.title2.weight(.semibold))
                 }
                 .frame(width: wide ? 210 : nil, alignment: .leading)
-                .help(PulseReading.explanation)
 
-                VStack(alignment: .leading, spacing: 14) {
-                    AdaptiveGrid(minimumColumnWidth: 96, maximumColumns: 3, spacing: 16) {
-                        ForEach(VitalSample.Vital.allCases, id: \.self) { vital in
-                            ring(vital, sample: sample, bpm: reading?.bpm)
-                        }
+                AdaptiveGrid(minimumColumnWidth: 96, maximumColumns: 3, spacing: 16) {
+                    ForEach(VitalSample.Vital.allCases, id: \.self) { vital in
+                        ring(vital, sample: sample, bpm: reading?.bpm)
                     }
-                    Text("CPU·GPU·메모리 중 가장 바쁜 자원의 평균 · 2초마다").font(.callout).foregroundStyle(.tertiary)
                 }
             }
         }
@@ -220,7 +186,7 @@ struct PulseHero: View {
                 Text(vital.title).font(.callout.weight(.medium)).foregroundStyle(.secondary)
                 if sample?.leader == vital, value != nil {
                     Image(systemName: "heart.fill").font(.caption).foregroundStyle(.pink)
-                        .accessibilityLabel("맥박을 정하는 자원")
+                        .accessibilityLabel("맥박을 정하는 항목")
                 }
             }
             HStack(alignment: .firstTextBaseline, spacing: 4) {
@@ -235,8 +201,6 @@ struct PulseHero: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(vital.title)
         .accessibilityValue(sample == nil ? "재는 중" : vital.spokenValue(value, pressure: pressure, leads: sample?.leader == vital))
-        .help((vital == .memory ? "메모리 압력: 100 − macOS가 사용 가능하다고 보는 메모리 비율. 압력이 보통이면 맥박에는 절반만 반영합니다. " : "")
-              + "링을 가로지르는 짧은 눈금은 최근 1분 동안의 최고치입니다.")
     }
 
     private func stampNewest() {

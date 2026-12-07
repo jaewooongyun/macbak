@@ -12,7 +12,7 @@ enum Screen: String, CaseIterable, Identifiable {
         case .memory: "메모리"
         case .aiActivity: "AI 활동"
         case .aiStorage: "AI 저장 공간"
-        case .loop: "루프"
+        case .loop: "정기 정리"
         }
     }
 
@@ -119,21 +119,6 @@ struct ContentView: View {
         NavigationSplitView {
             LiquidSidebar(selection: Binding(get: { selection ?? .glance }, set: { selection = $0 }))
             .navigationSplitViewColumnWidth(min: 190, ideal: 210)
-            .safeAreaInset(edge: .bottom) {
-                HStack(alignment: .top, spacing: 10) {
-                    SidebarBadge(symbol: "checkmark.shield", tint: .gray)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("확인 뒤 정리").font(.callout.weight(.semibold))
-                        Text("지울 목록을 먼저 보여 주고, 지우기 직전에 하나씩 다시 확인합니다.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
-            }
         } detail: {
             ZStack(alignment: .topLeading) {
                 if shown {
@@ -162,7 +147,8 @@ struct ContentView: View {
             .animation(reduceMotion ? nil : Theme.stateChange, value: selection)
             .navigationTitle((selection ?? .glance).title)
             .toolbar {
-                if shown { PulsePill { selection = .glance } }
+                // The glance screen shows the pulse large right below; the pill would only repeat it.
+                if shown && (selection ?? .glance) != .glance { PulsePill { selection = .glance } }
                 Button { system.refreshAll() } label: {
                     Label("새로 고침", systemImage: "arrow.clockwise")
                 }
@@ -178,7 +164,7 @@ struct ContentView: View {
     }
 }
 
-/// The pulse in the toolbar, on every screen. Toolbar items sit on Liquid Glass on macOS 26 and later.
+/// The pulse in the toolbar, on every screen but the glance screen. Toolbar items sit on Liquid Glass on macOS 26 and later.
 private struct PulsePill: View {
     @Environment(SystemMonitor.self) private var system
     let action: () -> Void
@@ -191,7 +177,6 @@ private struct PulsePill: View {
                 Text(reading.map { "\($0.bpm) · \($0.mood.title)" } ?? "맥박 재는 중").monospacedDigit()
             }
         }
-        .help(PulseReading.explanation)
         .accessibilityLabel(reading.map { "맥박 \($0.bpm), \($0.mood.title)" } ?? "맥박 재는 중")
     }
 }
