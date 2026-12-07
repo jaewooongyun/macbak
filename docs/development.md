@@ -124,7 +124,7 @@ AI 저장 공간을 처음 열면 폴더 검사가 약 20초 돌며 그동안 �
 Sources/Macbak/
   App/       진입점과 창(MacbakApp), 메뉴 막대, 설정, 업데이터(Updater), --snapshot 렌더러, --scan-report
   Cleanup/   재료(lsof·트리 워크·식별자) · 경로 가드 · 분류 규칙(CacheRules) · 대상 모델 · 스캐너(Xcode·앱 캐시·기기·개발 도구와 기타) · 코디네이터 · 실행기와 기록
-  System/    디스크·메모리·CPU·GPU 조회(SystemMonitor), 판정 규칙(Evidence·evaluate), 시뮬레이터 메모리(SimulatorMemory), 루프 예약
+  System/    디스크·메모리·CPU·GPU 조회(SystemMonitor), 판정 규칙(Evidence·evaluate), 시뮬레이터 메모리(SimulatorMemory), 정기 정리 예약
   AI/        도구 카탈로그(AICatalog) · 프로세스 분류 · 세션·작업 판독 · 감시기 · 저장 공간 스캐너 · 기기 AI 탐색(CacheExplorer)
   UI/        토큰과 의미 색(Theme) · 카드·타일·AdaptiveGrid·유리(Containers) · 게이지·막대(Visuals) · 맥박(Pulse) · 진행 패널(RunPanel) · 탐지 카드·AI 표지·명령 칩(ExploreViews)
   Screens/   사이드바와 화면 전환(RootView), 화면 6개, 정리 목록(CleanupBoard)
