@@ -118,7 +118,7 @@ import Testing
     @Test func theScannerRebuildsTheRowAsAChoiceOnly() throws {
         let f = try Self.make()
         defer { f.box.remove() }
-        let usual = try #require(XcodeCacheScanner.scan(f.context()).first { $0.name.hasPrefix("app-borrower") })
+        let usual = try #require(XcodeCacheScanner.scan(f.context()).first { $0.targets.first?.path.lastPathComponent.hasPrefix("app-borrower") == true })
         #expect(usual.verdict.status == .protected)
         let proven = try #require(XcodeCacheScanner.scan(f.context(), only: [f.borrower.path(percentEncoded: false)], reprove: true).first)
         #expect(proven.id == usual.id && proven.targets == usual.targets)

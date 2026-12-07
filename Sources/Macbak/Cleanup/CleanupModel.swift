@@ -78,3 +78,50 @@ extension CleanupCandidate {
         }
     }
 }
+
+/// What a row is, in the names a person knows: the disk screen folds each verdict group by it. Read from the id prefix
+/// each scanner gives its rows unless the scanner set the row's `kind`; whatever else reaches the board is an AI tool's
+/// storage row.
+enum CleanupKind: CaseIterable, Sendable {
+    case xcodeBuild, projectOutput, simulators, aiTools, appCaches, devTools
+
+    init(id: String) {
+        let prefixes: [(String, CleanupKind)] = [
+            ("xcode.", .xcodeBuild), ("project.derivedData.", .xcodeBuild),
+            ("project.artifact.", .projectOutput), ("project.nodeModules.", .projectOutput),
+            ("simulator.", .simulators), ("devicesupport.", .simulators), ("runtime.", .simulators),
+            ("caches.", .appCaches), ("logs.", .appCaches),
+            ("general.", .devTools),
+        ]
+        self = prefixes.first { id.hasPrefix($0.0) }?.1 ?? .aiTools
+    }
+
+    var title: String {
+        switch self {
+        case .xcodeBuild: "Xcode 빌드 캐시"
+        case .projectOutput: "프로젝트 빌드 산출물"
+        case .simulators: "시뮬레이터·기기"
+        case .aiTools: "AI 도구"
+        case .appCaches: "앱 캐시·로그"
+        case .devTools: "개발 도구 캐시"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .xcodeBuild: "hammer"
+        case .projectOutput: "shippingbox"
+        case .simulators: "iphone"
+        case .aiTools: "sparkles"
+        case .appCaches: "app.dashed"
+        case .devTools: "wrench.and.screwdriver"
+        }
+    }
+
+    /// The rows by kind, in the kinds' order, each largest first; kinds with no rows are left out.
+    static func grouped(_ rows: [CleanupCandidate]) -> [(kind: CleanupKind, rows: [CleanupCandidate])] {
+        let byKind = Dictionary(grouping: rows) { $0.kind ?? CleanupKind(id: $0.id) }
+        // Largest first: a long kind shows its first rows only, and those should be the ones worth deleting.
+        return allCases.compactMap { kind in byKind[kind].map { (kind, $0.sorted { $0.bytes > $1.bytes }) } }
+    }
+}

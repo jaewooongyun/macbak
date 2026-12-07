@@ -104,7 +104,6 @@ final class CleanupRunner {
 struct CleanupBoard<Header: View>: View {
     let candidates: [CleanupCandidate]
     let title: String
-    let note: String
     /// A scan is running: while no row has arrived yet, the list's place shows that instead of standing empty.
     var scanning = false
     /// Called after a run, so the owner can scan again and show what is left.
@@ -117,6 +116,7 @@ struct CleanupBoard<Header: View>: View {
     }
 
     @Environment(CleanupRunner.self) private var runner
+    @Environment(CleanupCoordinator.self) private var cleanup
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selected: Set<String>
     @State private var cleaned: Set<String> = []
@@ -127,15 +127,20 @@ struct CleanupBoard<Header: View>: View {
     @State private var settleText: String?
     /// Long protected groups start folded: hundreds of rows nobody can tick would bury the ones that matter.
     @State private var unfolded: Set<CleanupStatus> = []
+    /// The kinds opened inside each group ("<status>-<kind>"); every kind starts folded. Folding never changes the ticks.
+    @State private var expanded: Set<String> = []
+    /// The kinds listing all their rows, past the first `pageSize`.
+    @State private var showingAll: Set<String> = []
 
     /// A group longer than this starts folded when nothing in it can be ticked.
     private static var foldAbove: Int { 6 }
+    /// The rows a kind lists before "N개 더 보기".
+    private static var pageSize: Int { 10 }
 
-    init(candidates: [CleanupCandidate], title: String, note: String, scanning: Bool = false, onFinished: @escaping () -> Void = {},
+    init(candidates: [CleanupCandidate], title: String, scanning: Bool = false, onFinished: @escaping () -> Void = {},
          @ViewBuilder header: @escaping (_ selectedBytes: Int64) -> Header) {
         self.candidates = candidates
         self.title = title
-        self.note = note
         self.scanning = scanning
         self.onFinished = onFinished
         self.header = header
@@ -164,8 +169,19 @@ struct CleanupBoard<Header: View>: View {
                         .frame(maxWidth: .infinity, minHeight: 120)
                 }
                 ForEach(Array(CleanupStatus.allCases.enumerated()), id: \.element) { index, status in
-                    let items = remaining.filter { $0.verdict.status == status }
+                    let items = Self.listed(status, remaining.filter { $0.verdict.status == status })
                     if !items.isEmpty { section(status, items).riseIn(2 + index) }
+                }
+                // Rows with nothing to delete, outside every group: nobody decides on them.
+                let sizeOnly = remaining.filter { $0.verdict.status.isChoosable && $0.targets.isEmpty }
+                if !sizeOnly.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("크기만 보여 주는 것").font(.headline).foregroundStyle(.secondary)
+                        rows(sizeOnly, key: "sizeOnly", showsIcon: true, showsReason: false)
+                            .padding(4)
+                            .background(CardBackground())
+                    }
+                    .riseIn(2 + CleanupStatus.allCases.count)
                 }
             }
             .readableColumn()
@@ -215,10 +231,24 @@ struct CleanupBoard<Header: View>: View {
     }
 
     private var intro: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(title).font(.title2.weight(.semibold))
-            Text(note).font(.body).foregroundStyle(.secondary)
+            InfoButton(text: Self.info)
         }
+    }
+
+    /// The board's ⓘ: what each group holds, what "≥" means, and that the on-device model's rows start unticked.
+    static var info: String {
+        (CleanupStatus.allCases.map { "\($0.title): \($0.groupNote)" }
+            + ["≥는 크기를 끝까지 재지 못해 실제로는 그보다 크다는 뜻입니다.",
+               "기기 AI가 더한 항목은 미리 체크하지 않습니다."]).joined(separator: "\n\n")
+    }
+
+    /// The rows a group lists and counts in its head: in the groups a person picks from, only rows with something to
+    /// delete; rows shown for information only go below every group, so its total is what ticking could free. The other
+    /// groups list every row, a running AI job included.
+    static func listed(_ status: CleanupStatus, _ rows: [CleanupCandidate]) -> [CleanupCandidate] {
+        status.isChoosable ? rows.filter { !$0.targets.isEmpty } : rows
     }
 
     private func resultBanner(_ report: CleanupExecutor.Report) -> some View {
@@ -243,15 +273,20 @@ struct CleanupBoard<Header: View>: View {
         .background(CardBackground())
     }
 
-    private func section(_ status: CleanupStatus, _ items: [CleanupCandidate]) -> some View {
-        let foldable = items.count > Self.foldAbove && !items.contains(where: \.isSelectable)
+    /// A group's head and its rows, `listed` already narrowed to what the group counts.
+    private func section(_ status: CleanupStatus, _ listed: [CleanupCandidate]) -> some View {
+        let foldable = listed.count > Self.foldAbove && !listed.contains(where: \.isSelectable)
         let folded = foldable && !unfolded.contains(status)
+        let added = status == .review ? listed.filter { $0.aiEvidence != nil }.count : 0
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 StatusTag(status).font(.headline)
-                Text("\(items.count)개 · \(items.reduce(0) { $0 + $1.bytes }.diskText)")
+                Text("\(listed.count)개 · \(listed.reduce(0) { $0 + $1.bytes }.diskText)")
                     .font(.callout.monospacedDigit())
                     .foregroundStyle(.secondary)
+                if added > 0 {
+                    Text("기기 AI가 더한 \(added)개 포함").font(.callout).foregroundStyle(.secondary)
+                }
                 Spacer(minLength: 8)
                 if foldable {
                     Button {
@@ -266,29 +301,154 @@ struct CleanupBoard<Header: View>: View {
                     .buttonStyle(.borderless)
                 }
             }
-            Text(status.groupNote).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if status == .protected { askAll(listed) }
             if folded {
-                foldedSummary(items)
+                foldedSummary(listed)
             } else {
-                // Lazy: a real scan lists a few hundred rows, and laying them all out on every scroll or hover pinned the main thread.
-                LazyVStack(spacing: 0) {
-                    ForEach(items) { item in
-                        CandidateRow(item: item, isOn: binding(for: item.id), selectable: item.isSelectable && run == nil)
-                            .transition(.asymmetric(insertion: .opacity, removal: .move(edge: .trailing).combined(with: .opacity)))
-                        if item.id != items.last?.id { Divider().padding(.leading, 82) }
-                    }
-                }
+                kinds(status, listed)
+            }
+        }
+    }
+
+    /// A group's rows folded by kind; a group holding one kind lists its rows straight away.
+    @ViewBuilder
+    private func kinds(_ status: CleanupStatus, _ items: [CleanupCandidate]) -> some View {
+        let groups = CleanupKind.grouped(items)
+        if groups.count <= 1 {
+            rows(groups.first?.rows ?? items, key: "\(status)", showsIcon: true)
                 .padding(4)
                 .background(CardBackground())
+        } else {
+            VStack(spacing: 0) {
+                ForEach(groups, id: \.kind) { group in
+                    let key = "\(status)-\(group.kind)"
+                    kindRow(status, group.kind, group.rows, open: expanded.contains(key)) {
+                        withAnimation(reduceMotion ? nil : .smooth) {
+                            if expanded.contains(key) { expanded.remove(key) } else { expanded.insert(key) }
+                        }
+                    }
+                    if expanded.contains(key) {
+                        rows(group.rows, key: key, showsIcon: false).padding(.leading, 28)
+                    }
+                    if group.kind != groups.last?.kind { Divider().padding(.leading, 14) }
+                }
+            }
+            .padding(4)
+            .background(CardBackground())
+        }
+    }
+
+    /// One kind inside a group: a tick for its rows that may go without a look (mixed when some are ticked), then its
+    /// name, count and size; a click elsewhere opens or folds its rows. Rows to check or to pick by hand keep their own
+    /// tick: one tick here must not queue a deletion whose row stayed folded.
+    private func kindRow(_ status: CleanupStatus, _ kind: CleanupKind, _ items: [CleanupCandidate], open: Bool,
+                         toggle: @escaping () -> Void) -> some View {
+        let choosable = run == nil ? items.filter(\.isPreselected) : []
+        let manual = status == .ready ? items.filter { $0.manualOnly && $0.isSelectable }.count : 0
+        return HStack(spacing: 14) {
+            if choosable.isEmpty {
+                Color.clear.frame(width: 14, height: 1)
+            } else {
+                Toggle(sources: choosable.map { binding(for: $0.id) }, isOn: \.self) { Text(kind.title) }
+                    .toggleStyle(.checkbox)
+                    .labelsHidden()
+            }
+            Button(action: toggle) {
+                HStack(spacing: 14) {
+                    Image(systemName: kind.symbol).font(.title3).foregroundStyle(.secondary).frame(width: 28)
+                    Text(kind.title).font(.body.weight(.medium))
+                    if manual > 0 {
+                        Text("직접 고를 것 \(manual)개").font(.callout).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 16)
+                    Text("\(items.count)개 · \(items.contains(where: \.lowerBound) ? "≥ " : "")\(items.reduce(0) { $0 + $1.bytes }.diskText)")
+                        .font(.body.monospacedDigit())
+                    Image(systemName: open ? "chevron.down" : "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .frame(width: 12)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(kind.title) \(items.count)개")
+            .accessibilityValue(open ? "펼침" : "접힘")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+    }
+
+    /// The rows themselves, the first `pageSize` until "N개 더 보기", laid out lazily: a real scan lists a few hundred,
+    /// and laying them all out on every scroll or hover pinned the main thread.
+    private func rows(_ items: [CleanupCandidate], key: String, showsIcon: Bool, showsReason: Bool = true) -> some View {
+        let shown = showingAll.contains(key) ? items : Array(items.prefix(Self.pageSize))
+        let inset: CGFloat = showsIcon ? 82 : 42
+        return LazyVStack(spacing: 0) {
+            ForEach(shown) { item in
+                CandidateRow(item: item, isOn: binding(for: item.id), selectable: item.isSelectable && run == nil,
+                             showsIcon: showsIcon, showsReason: showsReason)
+                    .transition(.asymmetric(insertion: .opacity, removal: .move(edge: .trailing).combined(with: .opacity)))
+                if item.id != shown.last?.id || shown.count < items.count { Divider().padding(.leading, inset) }
+            }
+            if shown.count < items.count {
+                Button("\(items.count - shown.count)개 더 보기") {
+                    withAnimation(reduceMotion ? nil : .smooth) { _ = showingAll.insert(key) }
+                }
+                .buttonStyle(.borderless)
+                .font(.callout)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, inset)
+                .padding(.vertical, 10)
+            }
+        }
+    }
+
+    /// The protected group's folders nothing could tell, and the button handing the largest to the on-device model; the
+    /// rows may sit folded, so why the last asking got no answer shows here too.
+    @ViewBuilder
+    private func askAll(_ items: [CleanupCandidate]) -> some View {
+        let ids = Set(items.map(\.id))
+        let askable = cleanup.askable.filter { ids.contains($0.id) }
+        let unsure = items.filter(CacheRules.isUnsure)
+        // The advisor reads the disk's folders: a board holding none of them (AI storage) does not show its progress.
+        let progress = unsure.isEmpty && askable.isEmpty ? nil : cleanup.advisor.progress
+        if !unsure.isEmpty || progress != nil {
+            HStack(spacing: 10) {
+                if !unsure.isEmpty {
+                    Text("무엇인지 모르는 폴더 \(unsure.count)개 · \(unsure.reduce(0) { $0 + $1.bytes }.diskText)")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                if let progress {
+                    ProgressView().controlSize(.small)
+                    Text("무엇인지 모르는 폴더를 기기 AI가 보는 중 \(progress.done)/\(progress.total)")
+                        .font(.callout).foregroundStyle(.secondary)
+                } else if !askable.isEmpty {
+                    Button("기기 AI에게 묻기(큰 것부터 \(min(askable.count, RuleAdvisor.batchLimit))개)") {
+                        cleanup.ask(Set(askable.map(\.id)))
+                    }
+                    .glassAction()
+                }
+            }
+            if progress == nil, let reason = askable.lazy.compactMap({ row -> String? in
+                guard let input = row.askInput, case .unavailable(let reason)? = cleanup.advisor.answer(for: row.id, input: input) else { return nil }
+                return reason
+            }).first {
+                Text(reason).font(.callout).foregroundStyle(.secondary)
             }
         }
     }
 
     /// A folded group: its three largest rows by name and size, so what is kept is visible without the full list.
     private func foldedSummary(_ items: [CleanupCandidate]) -> some View {
-        let largest = items.sorted { $0.bytes > $1.bytes }.prefix(3)
-        return VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(largest)) { item in
+        let largest = Array(items.sorted { $0.bytes > $1.bytes }.prefix(3))
+        return compactRows(largest, more: items.count - largest.count)
+    }
+
+    /// A folded group's largest rows as single quiet lines with no tick.
+    private func compactRows(_ items: [CleanupCandidate], more: Int) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(items) { item in
                 // The list rows' columns: the checkbox's room, then the 28pt icon, so the icons line up with the rows above.
                 HStack(spacing: 14) {
                     Color.clear.frame(width: 14, height: 1)
@@ -299,8 +459,8 @@ struct CleanupBoard<Header: View>: View {
                     Text((item.lowerBound ? "≥ " : "") + item.bytes.diskText).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                 }
             }
-            if items.count > largest.count {
-                Text("그 밖에 \(items.count - largest.count)개").font(.callout).foregroundStyle(.tertiary)
+            if more > 0 {
+                Text("그 밖에 \(more)개").font(.callout).foregroundStyle(.tertiary)
                     .padding(.leading, 14 + 14 + 28 + 14)
             }
         }
@@ -334,13 +494,12 @@ struct CleanupBoard<Header: View>: View {
                         .font(Theme.numeral(20))
                         .monospacedDigit()
                         .contentTransition(.numericText(value: Double(selectedBytes)))
-                    Text("\(selectedItems.count)개 선택 · 폴더 크기 합계").font(.callout).foregroundStyle(.secondary)
+                    Text("\(selectedItems.count)개 선택").font(.callout).foregroundStyle(.secondary)
                 }
                 if reviewCount > 0 {
                     Divider().frame(height: 28)
                     StatusTag(title: "\(CleanupStatus.review.title) \(reviewCount)개 포함", symbol: CleanupStatus.review.symbol, tint: CleanupStatus.review.tint)
                         .font(.callout)
-                        .help("확인이 필요한 항목입니다. 내용을 확인한 뒤 고르세요.")
                         .transition(.opacity)
                 }
             }
@@ -409,12 +568,12 @@ struct ConfirmCleanupSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             Label("\(items.count)개를 지웁니다", systemImage: "trash")
                 .font(.title2.weight(.semibold))
-            Text("휴지통을 거치지 않고 바로 지웁니다. 되돌릴 수 없습니다. 지우기 직전에 하나씩 다시 확인해서, 그사이 쓰기 시작한 것은 건너뜁니다.")
+            Text("휴지통을 거치지 않고 바로 지우며 되돌릴 수 없습니다. 그사이 다시 쓰기 시작한 항목은 건너뜁니다.")
                 .font(.body)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if review > 0 {
-                StatusTag(title: "\(CleanupStatus.review.title) \(review)개 포함 — 내용을 확인했는지 다시 봐 주세요", symbol: CleanupStatus.review.symbol, tint: CleanupStatus.review.tint)
+                StatusTag(title: "\(CleanupStatus.review.title) \(review)개 포함. 내용을 확인했는지 다시 봐 주세요", symbol: CleanupStatus.review.symbol, tint: CleanupStatus.review.tint)
                     .font(.callout)
             }
             ScrollView {
@@ -425,6 +584,10 @@ struct ConfirmCleanupSheet: View {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(item.name).font(.body.weight(.medium)).lineLimit(1)
                                 Text(location(of: item)).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                                // What goes with it, said again here: its row may have stayed folded inside its kind.
+                                if let loss = item.evidence.dataLoss {
+                                    Text(loss).font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                                }
                             }
                             Spacer(minLength: 8)
                             Text(item.bytes.diskText).font(.body.monospacedDigit())
@@ -478,11 +641,11 @@ private struct RuleAsk: View {
             .font(.callout)
             .foregroundStyle(.secondary)
         case .proposal(let evidence)?:
-            // The model's own words, in English, as on the explorer's rows.
-            Text("기기 AI가 앱이 다시 만드는 것으로 봤습니다. 근거(원문): \(evidence)")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
+            // The model's own words, in English, behind the ⓘ as on the explorer's rows.
+            HStack(spacing: 6) {
+                Text("기기 AI 판단: 앱이 다시 만드는 폴더").font(.callout).foregroundStyle(.secondary)
+                InfoButton(text: CandidateRow.modelInfo(evidence))
+            }
             // What a rule would hand to a tick, so the person judges the names themselves.
             Text("안에 든 것: \(input.inside)")
                 .font(.callout)
@@ -497,10 +660,10 @@ private struct RuleAsk: View {
                 }
             }
         case .kept(let evidence)?:
-            Text("기기 AI가 사용자 데이터나 설정으로 봤습니다. 근거(원문): \(evidence)")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
+            HStack(spacing: 6) {
+                Text("기기 AI 판단: 사용자 데이터나 설정").font(.callout).foregroundStyle(.secondary)
+                InfoButton(text: CandidateRow.modelInfo(evidence))
+            }
         case .unsure(let reason)?:
             Text(reason).font(.callout).foregroundStyle(.secondary)
         case .unavailable(let reason)?:
@@ -522,9 +685,20 @@ private struct RuleAsk: View {
 }
 
 struct CandidateRow: View {
+    @Environment(AppNavigation.self) private var navigation
     let item: CleanupCandidate
     @Binding var isOn: Bool
     let selectable: Bool
+    /// Off inside a kind, whose own line already carries the icon.
+    var showsIcon = true
+    /// Off for rows shown for their size only, which nobody decides on.
+    var showsReason = true
+
+    /// The ⓘ of a row the on-device model judged: how it judged, and its own words in English, the language its rules
+    /// were measured in.
+    static func modelInfo(_ evidence: String) -> String {
+        "기기 AI가 폴더 경로와 안팎의 파일 이름, 크기, 날짜를 보고 판단한 항목이라 미리 체크하지 않습니다.\n\n기기 AI가 본 근거(영어): \(evidence)"
+    }
 
     @State private var hovering = false
 
@@ -537,25 +711,31 @@ struct CandidateRow: View {
                 .opacity(selectable ? 1 : 0)
                 .disabled(!selectable)
                 .accessibilityHidden(!selectable)
-            Image(systemName: item.symbol)
-                .font(.title3)
-                .foregroundStyle(.secondary)
-                .frame(width: 28)
+            if showsIcon {
+                Image(systemName: item.symbol)
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28)
+            }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 8) {
                     Text(item.name).font(.body.weight(.medium))
-                    if item.aiEvidence != nil { AIBadge() }
+                    if let seen = item.aiEvidence {
+                        AIBadge()
+                        InfoButton(text: Self.modelInfo(seen))
+                    }
                 }
                 Text(item.detail).font(.callout).foregroundStyle(.secondary)
-                // Every ready row shares one reason, which the section header already states.
-                if item.verdict.status != .ready {
+                // Every ready row shares one reason, which the board's ⓘ states.
+                if showsReason && item.verdict.status != .ready {
                     Text(item.verdict.reason).font(.callout).foregroundStyle(.secondary)
                 }
-                if let seen = item.aiEvidence {
-                    // The model's own words, in English: that is the language its rules were measured in.
-                    Text("기기 AI의 근거(원문): \(seen)").font(.callout).foregroundStyle(.tertiary).lineLimit(2)
-                }
                 if let command = item.toolCommand { CommandChip(command: command) }
+                // The AI storage screen's summary of finished jobs: they are listed one by one, to pick from, on the disk.
+                if item.id.hasSuffix(".jobs-finished") {
+                    Button("디스크에서 고르기") { navigation.requested = .disk }
+                        .glassAction()
+                }
                 if let input = item.askInput { RuleAsk(item: item, input: input) }
             }
             Spacer(minLength: 16)

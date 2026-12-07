@@ -64,9 +64,11 @@ enum DeveloperDeviceScanner {
             let quiet = walks[device.udid].flatMap { $0.idle(at: context.now) }.map { $0 >= context.ages.seconds(.simulatorQuiet) } ?? false
             // Long unused and unchanged: ticked on the dashboard; otherwise its state is a choice.
             evidence.userData = !quiet
+            evidence.userDataReason = "앱 데이터와 로그인·테스트 상태가 함께 지워집니다."
             return CleanupCandidate(
                 id: "simulator." + device.udid, name: "\(device.name) 시뮬레이터 (\(device.runtime))",
-                detail: "\(device.state == "Shutdown" ? "꺼짐" : "켜져 있음") · 앱·로그인·테스트 상태가 함께 사라짐 · \(ScanSupport.ago(device.lastUsed, now: context.now))",
+                // A ticked row shows no reason line, so the loss is said once in its detail instead.
+                detail: "\(device.state == "Shutdown" ? "꺼짐" : "켜져 있음")\(quiet ? " · 앱·로그인·테스트 상태가 함께 지워짐" : "") · \(ScanSupport.ago(device.lastUsed, now: context.now))",
                 symbol: "ipad.and.iphone", bytes: device.dataBytes, evidence: evidence,
                 targets: [CleanupTarget(path: data, root: root, identity: FileIdentity.of(device.dataPath), action: .deleteSimulator(udid: device.udid))],
                 lastUsed: device.lastUsed)

@@ -187,10 +187,12 @@ func aCancelledWaitingScanGivesUp() async {
     try box.file("Library/Developer/XcodeBuildMCP/workspaces/w1/test-products/App.xctestproducts/blob", bytes: 2_000_000, modified: daysAgo(2))
     try box.file("Library/Developer/XcodeBuildMCP/workspaces/w2/test-products/App.xctestproducts/blob", bytes: 2_000_000, modified: daysAgo(0.25))
     let context = ScanContext(home: box.root, now: .now, openFiles: OpenFiles.parse(lsofOutput([])), runningBundleIDs: [], installedBundleIDs: [])
-    let products = XcodeCacheScanner.scan(context).filter { $0.name.hasPrefix("test-products") }.sorted { ($0.lastUsed ?? .now) < ($1.lastUsed ?? .now) }
+    let products = XcodeCacheScanner.scan(context).filter { $0.targets.first?.path.lastPathComponent == "test-products" }.sorted { ($0.lastUsed ?? .now) < ($1.lastUsed ?? .now) }
     #expect(products.count == 2)
     #expect(products.first?.isShallow == true)
     #expect(products.last?.verdict.status == .protected)
+    // Every MCP workspace has a "test-products": the workspace folder names each, so a run's steps differ.
+    #expect(Set(products.map(\.name)) == ["작업 공간 기록이 없는 MCP test-products 캐시 (w1)", "작업 공간 기록이 없는 MCP test-products 캐시 (w2)"])
 }
 
 /// What an app's build cache really holds must not stop it: a network library's `credentials` folders of C++ code, and the documents
@@ -233,21 +235,27 @@ func aCancelledWaitingScanGivesUp() async {
     try box.file(dd + "app-key/Build/Intermediates.noindex/credentials", bytes: 2_000_000)
     try box.file(dd + "app-secret/Build/credentials/service-account.json", bytes: 2_000_000)
     try box.file(dd + "app-report/Build/report.pdf", bytes: 2_000_000)
+    try box.file(dd + "Demo-abcdefghijklmnopqrstuvwxyzab/Build/Intermediates.noindex/a.o", bytes: 2_000_000)
     // Untouched for two days, git's own files included, so every cache is past the one-day rule.
     for case let url as URL in FileManager.default.enumerator(at: box.root, includingPropertiesForKeys: nil)!.allObjects {
         try FileManager.default.setAttributes([.modificationDate: daysAgo(2)], ofItemAtPath: url.path)
     }
     let context = ScanContext(home: box.root, now: .now, openFiles: OpenFiles.parse(lsofOutput([])), runningBundleIDs: [], installedBundleIDs: [])
-    let rows = Dictionary(uniqueKeysWithValues: XcodeCacheScanner.scan(context).map { ($0.name, $0) })
-    #expect(rows["app-packages (Xcode)"]?.isShallow == true)
-    #expect(rows["app-edited (Xcode)"]?.isShallow == false)
-    #expect(rows["app-added (Xcode)"]?.isShallow == false)
-    #expect(rows["app-local (Xcode)"]?.isShallow == false)
-    #expect(rows["app-branch (Xcode)"]?.isShallow == false)
-    #expect(rows["app-key (Xcode)"]?.verdict.status == .protected)
-    #expect(rows["app-secret (Xcode)"]?.verdict.status == .protected)
-    #expect(rows["app-report (Xcode)"]?.isShallow == false)
-    #expect(rows["app-report (Xcode)"]?.isPreselected == true)
+    let rows = Dictionary(uniqueKeysWithValues: XcodeCacheScanner.scan(context).map { ($0.targets[0].path.lastPathComponent, $0) })
+    #expect(rows["app-packages"]?.isShallow == true)
+    #expect(rows["app-edited"]?.isShallow == false)
+    #expect(rows["app-added"]?.isShallow == false)
+    #expect(rows["app-local"]?.isShallow == false)
+    #expect(rows["app-branch"]?.isShallow == false)
+    #expect(rows["app-key"]?.verdict.status == .protected)
+    #expect(rows["app-secret"]?.verdict.status == .protected)
+    #expect(rows["app-report"]?.isShallow == false)
+    #expect(rows["app-report"]?.isPreselected == true)
+    // No workspace record: the name keeps the folder with four letters of DerivedData's 28-letter tail, so two caches of
+    // one project still differ in a run's steps; the detail keeps the whole folder name.
+    #expect(rows["Demo-abcdefghijklmnopqrstuvwxyzab"]?.name == "작업 공간 기록이 없는 Xcode 캐시 (Demo-abcd)")
+    #expect(rows["Demo-abcdefghijklmnopqrstuvwxyzab"]?.detail.contains("Demo-abcdefghijklmnopqrstuvwxyzab") == true)
+    #expect(rows["app-packages"]?.name == "작업 공간 기록이 없는 Xcode 캐시 (app-packages)")
     // The walk right before a shallow deletion agrees with the scan.
     #expect(CleanupExecutor.deepRefusal(box.root.appending(path: dd + "app-packages")) == nil)
     for cache in ["app-edited", "app-added", "app-local", "app-branch", "app-key", "app-secret"] {

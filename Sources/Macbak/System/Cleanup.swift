@@ -13,6 +13,12 @@ struct Evidence: Sendable {
     var pinned = false
     var irreplaceable = false
     var userData = false
+    /// What a `userData` row loses, in its scanner's words; the general sentence when nil.
+    var userDataReason: String?
+    /// What deleting it loses, said again before deleting: the scanner's words, or the general sentence for a
+    /// `userData` row without them. A quiet simulator carries words though it is ticked.
+    var dataLoss: String? { userDataReason ?? (userData ? Self.generalLoss : nil) }
+    static let generalLoss = "안에 든 데이터가 함께 사라집니다."
     var downloadCost = false
     var frequentlyRecreated = false
     /// Changed within the last three days.
@@ -42,16 +48,16 @@ func evaluate(_ e: Evidence) -> Verdict {
     if e.inUse == true { return Verdict(status: .protected, reason: "진행 중인 작업이 사용하고 있습니다.") }
     if e.recentlyUsed { return Verdict(status: .protected, reason: "최근에 썼습니다.") }
     guard e.verified == true, e.inUse == false else {
-        return Verdict(status: .protected, reason: "지워도 되는지 확인할 근거가 부족합니다.")
+        return Verdict(status: .protected, reason: "지워도 되는지 알 수 없습니다.")
     }
     if e.frequentlyRecreated { return Verdict(status: .deferred, reason: "자주 쓰여서 정리해도 금방 다시 생깁니다.") }
-    if e.userData { return Verdict(status: .review, reason: "안에 든 데이터가 함께 사라집니다.") }
+    if e.userData { return Verdict(status: .review, reason: e.userDataReason ?? Evidence.generalLoss) }
     if e.downloadCost { return Verdict(status: .review, reason: e.costReason ?? "다시 쓰려면 내려받아야 합니다.") }
     if e.slowToRebuild { return Verdict(status: .review, reason: "다시 만드는 데 오래 걸립니다.") }
     guard e.regenerable == true else {
-        return Verdict(status: .protected, reason: "다시 만들 수 있는지 확인되지 않았습니다.")
+        return Verdict(status: .protected, reason: "다시 만들 수 있는지 모릅니다.")
     }
-    return Verdict(status: .ready, reason: "다시 만들 수 있고, 쓰는 작업이 없습니다.")
+    return Verdict(status: .ready, reason: "다시 만들 수 있고 지금 쓰는 곳이 없습니다.")
 }
 
 struct CleanupCandidate: Identifiable, Sendable {
@@ -65,7 +71,7 @@ struct CleanupCandidate: Identifiable, Sendable {
     var lowerBound = false
     /// What deleting it removes; empty for rows shown for information only.
     var targets: [CleanupTarget] = []
-    /// When anything in it last changed; rows sort oldest first, never by size.
+    /// When anything in it last changed; lists sort oldest first, except the disk screen's kinds, which put the largest first.
     var lastUsed: Date?
     /// Owners checked again just before deleting.
     var guards = CleanupGuards()
@@ -94,6 +100,8 @@ struct CleanupCandidate: Identifiable, Sendable {
     var reproved = false
     /// The clean-up ages the scan judged it by. The executor refuses it once Settings hold other ages.
     var ages = CleanupAges()
+    /// What the row is, when its scanner knows better than its id prefix (an app's cache found by the general scan).
+    var kind: CleanupKind?
 
     var verdict: Verdict { evaluate(evidence) }
 
@@ -109,6 +117,7 @@ struct CleanupCandidate: Identifiable, Sendable {
         row.manualOnly = manualOnly
         row.reproved = reproved
         row.ages = ages
+        row.kind = kind
         return row
     }
 }
@@ -143,17 +152,17 @@ extension CleanupCandidate {
             return e
         }
         return [
-            CleanupCandidate(id: "xcode-old", name: "끝난 프로젝트의 빌드 캐시", detail: "Xcode · 원본 프로젝트가 사라진 빌드 결과 6개", symbol: "hammer", bytes: gb(28.4), evidence: checked),
-            CleanupCandidate(id: "web-cache", name: "오래된 웹 리소스 캐시", detail: "브라우저 · 30일 넘게 쓰지 않은 이미지와 리소스", symbol: "globe", bytes: gb(1.8), evidence: checked),
-            CleanupCandidate(id: "ai-tmp", name: "끝난 AI 작업의 임시 빌드", detail: "AI 도구 · 완료 표시가 있는 작업의 생성물", symbol: "sparkles", bytes: gb(1.2), evidence: checked),
-            CleanupCandidate(id: "logs", name: "보존 기간이 지난 앱 로그", detail: "앱 3개 · 30일보다 오래된 진단 기록", symbol: "doc.text", bytes: gb(0.6), evidence: checked),
-            CleanupCandidate(id: "sim-old", name: "쓰지 않는 시뮬레이터 19대", detail: "Simulator · 모두 종료 상태", symbol: "iphone", bytes: gb(20.7), evidence: with { $0.userData = true }),
-            CleanupCandidate(id: "docker", name: "연결되지 않은 컨테이너 이미지", detail: "Docker · 지금 쓰는 컨테이너가 참조하지 않음", symbol: "shippingbox", bytes: gb(12.8), evidence: with { $0.downloadCost = true }),
-            CleanupCandidate(id: "node", name: "패키지 다운로드 캐시", detail: "Node.js · 30일 넘게 쓰지 않은 패키지", symbol: "cube", bytes: gb(3.6), evidence: with { $0.downloadCost = true }),
-            CleanupCandidate(id: "uv", name: "Serena가 쓰는 Python 환경", detail: "uv · 실행 중인 환경과 연결됨", symbol: "terminal", bytes: gb(27.6), evidence: with { $0.inUse = true }),
-            CleanupCandidate(id: "xcode-active", name: "지금 프로젝트의 빌드 캐시", detail: "Xcode · 진행 중인 빌드가 사용", symbol: "hammer.fill", bytes: gb(19.8), evidence: with { $0.inUse = true }),
-            CleanupCandidate(id: "system", name: "용도를 확인하지 못한 시스템 데이터", detail: "macOS · 지원하는 규칙이 없음", symbol: "questionmark.folder", bytes: gb(53.2), evidence: with { $0.verified = nil }),
-            CleanupCandidate(id: "browser-hot", name: "매일 쓰는 브라우저 캐시", detail: "Chrome · 사용 빈도가 높음", symbol: "arrow.clockwise", bytes: gb(2.4), evidence: with { $0.frequentlyRecreated = true }),
+            CleanupCandidate(id: "xcode.sample.old", name: "끝난 프로젝트의 빌드 캐시", detail: "Xcode · 원본 프로젝트가 사라진 빌드 결과 6개", symbol: "hammer", bytes: gb(28.4), evidence: checked),
+            CleanupCandidate(id: "caches.sample.web", name: "오래된 웹 리소스 캐시", detail: "브라우저 · 30일 넘게 쓰지 않은 이미지와 리소스", symbol: "globe", bytes: gb(1.8), evidence: checked),
+            CleanupCandidate(id: "jobs.sample.tmp", name: "끝난 AI 작업의 임시 빌드", detail: "AI 도구 · 완료 표시가 있는 작업의 생성물", symbol: "sparkles", bytes: gb(1.2), evidence: checked),
+            CleanupCandidate(id: "logs.sample", name: "보존 기간이 지난 앱 로그", detail: "앱 3개 · 30일보다 오래된 진단 기록", symbol: "doc.text", bytes: gb(0.6), evidence: checked),
+            CleanupCandidate(id: "simulator.sample", name: "쓰지 않는 시뮬레이터 19대", detail: "Simulator · 모두 종료 상태", symbol: "iphone", bytes: gb(20.7), evidence: with { $0.userData = true; $0.userDataReason = "앱 데이터와 로그인·테스트 상태가 함께 지워집니다." }),
+            CleanupCandidate(id: "general.docker.sample", name: "연결되지 않은 컨테이너 이미지", detail: "Docker · 지금 쓰는 컨테이너가 참조하지 않음", symbol: "shippingbox", bytes: gb(12.8), evidence: with { $0.downloadCost = true }),
+            CleanupCandidate(id: "general.node.sample", name: "패키지 다운로드 캐시", detail: "Node.js · 30일 넘게 쓰지 않은 패키지", symbol: "cube", bytes: gb(3.6), evidence: with { $0.downloadCost = true }),
+            CleanupCandidate(id: "general.uv.sample", name: "Serena가 쓰는 Python 환경", detail: "uv · 실행 중인 환경과 연결됨", symbol: "terminal", bytes: gb(27.6), evidence: with { $0.inUse = true }),
+            CleanupCandidate(id: "xcode.sample.active", name: "지금 프로젝트의 빌드 캐시", detail: "Xcode · 진행 중인 빌드가 사용", symbol: "hammer.fill", bytes: gb(19.8), evidence: with { $0.inUse = true }),
+            CleanupCandidate(id: "caches.sample.system", name: "용도를 확인하지 못한 시스템 데이터", detail: "macOS · 지원하는 규칙이 없음", symbol: "questionmark.folder", bytes: gb(53.2), evidence: with { $0.verified = nil }),
+            CleanupCandidate(id: "caches.sample.browser", name: "매일 쓰는 브라우저 캐시", detail: "Chrome · 사용 빈도가 높음", symbol: "arrow.clockwise", bytes: gb(2.4), evidence: with { $0.frequentlyRecreated = true }),
         ].map { sample in
             var sample = sample
             sample.targets = nowhere
@@ -204,7 +213,7 @@ extension CleanupCandidate {
             }(),
             row("vm", "vm_bundles", "~/Library/Application Support/AppX/vm_bundles", "shippingbox", 11.3, keep("디스크 이미지나 가상 머신이 있습니다.")),
             row("vpn", "Zscaler", "~/Library/Logs/Zscaler", "lock.shield", 0.01, keep("보안·관리 소프트웨어입니다.")),
-            row("unknown", ".npmrc", "~/.npmrc", "doc", 0.000001, keep("무엇인지 판단할 근거가 부족해 지우지 않습니다.")),
+            row("unknown", ".npmrc", "~/.npmrc", "doc", 0.000001, keep("무엇인지 알 수 없어 지우지 않습니다.")),
         ]
     }()
 }

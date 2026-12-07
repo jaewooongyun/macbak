@@ -16,7 +16,7 @@ import Testing
         }
 
         func rows() -> [String: CleanupCandidate] {
-            Dictionary(uniqueKeysWithValues: XcodeCacheScanner.scan(context()).map { ($0.name, $0) })
+            Dictionary(uniqueKeysWithValues: XcodeCacheScanner.scan(context()).map { ($0.targets[0].path.lastPathComponent, $0) })
         }
 
         func executor() -> CleanupExecutor {
@@ -84,11 +84,11 @@ import Testing
         try Self.borrow(borrower, from: lender)
         try Self.age(w)
         let rows = w.rows()
-        #expect(rows["app-lender (Xcode)"]?.verdict.reason == "다른 캐시 1개가 이 캐시의 패키지 기록을 빌려 씁니다.")
-        #expect(rows["app-borrower (Xcode)"]?.verdict.status == .ready)
+        #expect(rows["app-lender"]?.verdict.reason == "다른 Xcode 캐시 1개가 이 캐시의 패키지를 함께 씁니다.")
+        #expect(rows["app-borrower"]?.verdict.status == .ready)
 
         try FileManager.default.removeItem(at: borrower)
-        #expect(w.rows()["app-lender (Xcode)"]?.verdict.status == .ready)
+        #expect(w.rows()["app-lender"]?.verdict.status == .ready)
         #expect(w.memory.load() == .edges([]))
     }
 
@@ -100,11 +100,11 @@ import Testing
         let outside = try Self.cache(w, "dev/app/DerivedData/app-copy")
         let file = try Self.borrow(outside, from: lender)
         try Self.age(w)
-        #expect(w.rows()["app-lender (Xcode)"]?.verdict.status == .ready)
+        #expect(w.rows()["app-lender"]?.verdict.status == .ready)
         // The expanded scan found it and remembered it; a later process (a restart) reads the file again.
         w.memory.commit(seen: [.init(lender: lender.path(percentEncoded: false), borrower: file)], gone: [])
         let restarted = World(box: w.box, root: w.root, memory: BorrowerMemory(url: w.memory.url))
-        #expect(restarted.rows()["app-lender (Xcode)"]?.verdict.status == .protected)
+        #expect(restarted.rows()["app-lender"]?.verdict.status == .protected)
         let stored = try JSONSerialization.jsonObject(with: Data(contentsOf: w.memory.url)) as? [String: Any]
         #expect(stored?["schemaVersion"] as? Int == 1)
     }
@@ -161,16 +161,16 @@ import Testing
         defer { w.box.remove() }
         try Self.cache(w, dd + "app-plain")
         try Self.age(w)
-        let plain = try #require(w.rows()["app-plain (Xcode)"])
+        let plain = try #require(w.rows()["app-plain"])
         #expect(plain.isPreselected && !plain.manualOnly)
 
         try FileManager.default.createDirectory(at: w.memory.url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try "{\"schemaVersion\": 99, \"edges\": []}".write(to: w.memory.url, atomically: true, encoding: .utf8)
-        let held = try #require(w.rows()["app-plain (Xcode)"])
+        let held = try #require(w.rows()["app-plain"])
         #expect(held.manualOnly && !held.isPreselected && held.isSelectable)
         // The scan wrote the memory again, so the next one is back to normal.
         #expect(w.memory.load() == .edges([]))
-        #expect(try #require(w.rows()["app-plain (Xcode)"]).isPreselected)
+        #expect(try #require(w.rows()["app-plain"]).isPreselected)
     }
 
     @Test func aBorrowerAddedBetweenScanAndRunStopsTheLendersDeletion() async throws {
@@ -178,7 +178,7 @@ import Testing
         defer { w.box.remove() }
         let lender = try Self.cache(w, dd + "app-lender")
         try Self.age(w)
-        var row = try #require(w.rows()["app-lender (Xcode)"])
+        var row = try #require(w.rows()["app-lender"])
         #expect(row.verdict.status == .ready)
         row.scannedAt = .now
         let file = try Self.borrow(try Self.cache(w, "dev/app/DerivedData/app-copy"), from: lender)
@@ -274,7 +274,7 @@ import Testing
         let edge = BorrowerMemory.Edge(lender: cache.path(percentEncoded: false), borrower: file)
         // An older version stored it as a borrower; the scan writes the memory again without it.
         w.memory.commit(seen: [edge], gone: [])
-        var row = try #require(w.rows()["app-self (Xcode)"])
+        var row = try #require(w.rows()["app-self"])
         #expect(row.verdict.status == .ready)
         let stored = try JSONSerialization.jsonObject(with: Data(contentsOf: w.memory.url)) as? [String: Any]
         #expect((stored?["edges"] as? [Any])?.isEmpty == true)

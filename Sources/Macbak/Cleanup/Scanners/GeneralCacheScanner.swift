@@ -134,6 +134,7 @@ enum GeneralCacheScanner {
         row.toolCommand = command ?? tip?.command ?? (item.rules.devRow?.command.isEmpty == false ? item.rules.devRow?.command : nil)
         row.trusted = (CacheRules.rebuildsLocally(item.rules, path: item.relative) || isAppCache(item)) && facts.noticed == nil
         row.manualOnly = isHandPicked(item.relative)
+        if isAppCache(item) { row.kind = .appCaches }
         if item.aiPending, alarm == nil {
             row.exploreInput = ExploreInput(url: item.url, relative: item.relative, inside: item.inside, beside: item.beside)
         }

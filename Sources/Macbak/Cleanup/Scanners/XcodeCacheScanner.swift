@@ -168,7 +168,7 @@ enum XcodeCacheScanner {
         if let alarm = group.lazy.compactMap(\.facts.alarm).first { evidence.protectedReason = CacheRules.alarmReason(alarm) }
         // Another cache reads package objects from one of these: deleting it would break that cache's checkouts.
         let borrowers = Set(group.flatMap { lending.outside($0.target.path, row: paths) }.map { PathKey.fold(CheckoutAlternates.cache(ofBorrower: $0)) })
-        if !borrowers.isEmpty { evidence.protectedReason = "다른 캐시 \(borrowers.count)개가 이 캐시의 패키지 기록을 빌려 씁니다." }
+        if !borrowers.isEmpty { evidence.protectedReason = "다른 Xcode 캐시 \(borrowers.count)개가 이 캐시의 패키지를 함께 씁니다." }
 
         let bytes = group.reduce(Int64(0)) { $0 + $1.facts.bytes }
         let name: String
@@ -179,10 +179,20 @@ enum XcodeCacheScanner {
             parts.append(ScanSupport.display(url.deletingLastPathComponent().path(percentEncoded: false), home: context.home))
             if exists == false { parts.append("작업 공간이 지워짐") }
         } else {
-            name = "\(group[0].target.path.lastPathComponent) (\(group[0].label))"
-            parts.append("어느 작업 공간인지 기록 없음")
+            // The folder that tells this cache from the others, so a run's steps differ: its own (DerivedData's
+            // `<project>-<28 letters>`), or for MCP's test folders the MCP workspace they sit in (`<project>-<12 hex>`).
+            // The name keeps four characters of the hash; the detail keeps the whole folder name.
+            let item = group[0].target.path
+            let folder = group[0].label.hasPrefix("MCP ") ? item.deletingLastPathComponent().lastPathComponent : item.lastPathComponent
+            let short = folder
+                .replacingOccurrences(of: "(-[a-z]{4})[a-z]{24}$", with: "$1", options: .regularExpression)
+                .replacingOccurrences(of: "(-[0-9a-f]{4})[0-9a-f]{8}$", with: "$1", options: .regularExpression)
+            name = "작업 공간 기록이 없는 \(group[0].label) 캐시 (\(short))"
+            parts.append(folder)
         }
-        parts.insert(Set(group.map(\.label)).sorted().joined(separator: "·") + " 캐시", at: 0)
+        // The kind's line already says "Xcode", and a row with no workspace names its label; other labels (MCP) are said here.
+        let labels = Set(group.map(\.label)).sorted()
+        if workspace != nil, labels != ["Xcode"] { parts.insert(labels.joined(separator: "·") + " 캐시", at: 0) }
         parts.append(ScanSupport.ago(newest, now: context.now))
         var row = CleanupCandidate(id: "xcode." + (workspace.map(PathKey.fold) ?? group[0].target.path.path(percentEncoded: false)),
                                    name: name, detail: parts.joined(separator: " · "), symbol: "hammer", bytes: bytes,

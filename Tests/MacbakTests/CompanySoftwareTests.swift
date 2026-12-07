@@ -49,6 +49,6 @@ import Testing
 
     let found = XcodeCacheScanner.scan(context)
     // Test results do not come back with a rebuild, so they are never ticked for the user; built products are.
-    #expect(found.first { $0.name.hasPrefix("result-bundles") }?.verdict.status == .review)
-    #expect(found.first { $0.name.hasPrefix("test-products") }?.verdict.status == .ready)
+    #expect(found.first { $0.targets.first?.path.lastPathComponent == "result-bundles" }?.verdict.status == .review)
+    #expect(found.first { $0.targets.first?.path.lastPathComponent == "test-products" }?.verdict.status == .ready)
 }
