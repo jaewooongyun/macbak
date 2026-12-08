@@ -76,6 +76,13 @@ enum SnapshotRunner {
                     }
                 }
             }
+            // Every account off, as on a first start: the usage places stay, each with its bar empty and a way to Settings.
+            for (screen, suffix, size) in [(Screen.glance, "", NSSize(width: 1180, height: 800)), (.glance, "-min-tall", NSSize(width: 760, height: 1700)),
+                                           (.aiActivity, "", NSSize(width: 1180, height: 800))] where suffix.isEmpty || name == "light" {
+                let view = ContentView(selection: screen).environment(system).environment(loop).environment(ai).environment(off).environment(aiStorage)
+                    .environment(cleanup).environment(CleanupRunner()).environment(AppNavigation())
+                failures += render(view, size: size, look: look, to: outputDirectory.appendingPathComponent("\(screen.rawValue)-off-\(name)\(suffix).png"))
+            }
             // .zero = size to fit, the way the real menu bar panel sizes itself (a fixed height hid a truncation bug).
             func panel(_ usage: AIUsage, open: String? = nil) -> some View {
                 MenuBarPanel(openAIRow: open).environment(system).environment(loop).environment(ai).environment(usage).environment(aiStorage)
@@ -92,13 +99,13 @@ enum SnapshotRunner {
             }
             // Rendered from inside the built app, whose bundle would turn a real updater on; this one never starts.
             let updater = AppUpdater.disabled(reason: "미리 보기에서는 업데이트를 확인하지 않습니다.")
-            let settings = SettingsView().environment(system).environment(MenuBarSettings(defaults: nil)).environment(off).environment(updater)
+            let settings = SettingsView().environment(AppNavigation()).environment(system).environment(MenuBarSettings(defaults: nil)).environment(off).environment(updater)
                 .environment(CleanupSettings(defaults: nil)).environment(cleanup)
             failures += render(settings, size: .zero, look: look, to: outputDirectory.appendingPathComponent("settings-\(name).png"))
             // Everything on: the widest menu bar item, whose preview once overflowed the settings window.
             let everything = MenuBarSettings(defaults: nil)
             everything.content = MenuBarContent(pulse: true, memory: true, disk: true, ai: true, value: true, graph: true)
-            failures += render(SettingsView().environment(system).environment(everything).environment(usage).environment(updater)
+            failures += render(SettingsView().environment(AppNavigation()).environment(system).environment(everything).environment(usage).environment(updater)
                 .environment(CleanupSettings(defaults: nil)).environment(cleanup), size: .zero, look: look,
                                to: outputDirectory.appendingPathComponent("settings-all-\(name).png"))
             // A clean-up part way, as the menu bar panel shows it, with its stop button.

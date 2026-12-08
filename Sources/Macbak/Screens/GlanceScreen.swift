@@ -8,6 +8,8 @@ struct GlanceScreen: View {
     @Environment(AIStorage.self) private var storage
     @Environment(CleanupCoordinator.self) private var cleanup
     @Environment(LoopScheduler.self) private var loop
+    @Environment(AppNavigation.self) private var navigation
+    @Environment(\.openSettings) private var openSettings
     /// Opens a screen, growing it out of the tapped tile's frame.
     let open: (Screen, CGRect) -> Void
 
@@ -19,7 +21,7 @@ struct GlanceScreen: View {
                     if let memory = system.memory { memoryTile(memory).riseIn(1) }
                     if let disk = system.disk { diskTile(disk).riseIn(2) }
                     aiTile.riseIn(3)
-                    if !usage.shown.isEmpty { usageTile.riseIn(4) }
+                    if !usage.shown.isEmpty { usageTile.riseIn(4) } else if !usage.offered.isEmpty { usageOfferTile.riseIn(4) }
                     loopTile.riseIn(5)
                     appsTile.riseIn(6).gridSpan(.max)
                 }
@@ -118,6 +120,33 @@ struct GlanceScreen: View {
             }
         }
         .onAppear { usage.viewAppeared() }
+    }
+
+    /// No account on yet: the same card with each account's bar empty. The whole card opens Settings, where the accounts
+    /// are turned on, so its trailing mark names that instead of the chevron that opens a screen.
+    private var usageOfferTile: some View {
+        Tile(help: "설정의 'AI 사용량'에서 계정을 켭니다", action: { _ in navigation.openUsageSettings(openSettings) }) {
+            CardHeader("AI 사용량", symbol: "bubble.left") {
+                Text("설정에서 켜기").font(.callout).foregroundStyle(.tint)
+            }
+            ForEach(usage.offered) { account in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Circle().fill(account.tool.vendor.tint).frame(width: 8, height: 8)
+                        Text(account.name).font(.body.weight(.medium))
+                        Spacer(minLength: 8)
+                        Text("꺼짐").font(.callout).foregroundStyle(.secondary)
+                    }
+                    MeterBar(fraction: 0, tint: .clear)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(account.name) 사용량 꺼짐")
+            }
+            Text("켜면 각 프로그램에 로그인한 계정의 한도를 얼마나 썼는지 보여 줍니다.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private var loopTile: some View {

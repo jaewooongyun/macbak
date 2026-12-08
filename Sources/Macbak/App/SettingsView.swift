@@ -1,14 +1,22 @@
 import SwiftUI
 
+enum SettingsTab: Hashable { case general, cleanupAges, rules }
+
 struct SettingsView: View {
+    @Environment(AppNavigation.self) private var navigation
+
     var body: some View {
-        TabView {
+        @Bindable var navigation = navigation
+        TabView(selection: $navigation.settingsTab) {
             GeneralSettingsView()
                 .tabItem { Label("일반", systemImage: "gearshape") }
+                .tag(SettingsTab.general)
             CleanupAgesView()
                 .tabItem { Label("정리 기준", systemImage: "clock.arrow.circlepath") }
+                .tag(SettingsTab.cleanupAges)
             UserRulesView()
                 .tabItem { Label("기기 AI 규칙", systemImage: "sparkles") }
+                .tag(SettingsTab.rules)
         }
         .frame(width: 460)
         .fixedSize(horizontal: false, vertical: true)
@@ -44,11 +52,13 @@ struct GeneralSettingsView: View {
                 Toggle(isOn: $settings.content.disk) {
                     Label("디스크 남은 공간", systemImage: "internaldrive")
                 }
+                // Needs an account turned on below; once on, it can always be turned off.
+                let noAccount = !settings.content.ai && !usage.accounts.contains(where: \.isOn)
                 Toggle(isOn: $settings.content.ai) {
                     Label("AI 사용량", systemImage: "bubble.left")
+                    if noAccount { Text("아래 'AI 사용량'에서 계정을 켜면 고를 수 있습니다") }
                 }
-                // Needs an account turned on below; once on, it can always be turned off.
-                .disabled(!settings.content.ai && !usage.accounts.contains(where: \.isOn))
+                .disabled(noAccount)
             } header: {
                 Text("보이는 항목")
             }
@@ -81,6 +91,12 @@ struct GeneralSettingsView: View {
                     Text("AI 사용량")
                     InfoButton(text: Self.usageInfo)
                 }
+            } footer: {
+                Text("Claude Code와 GPT CLI에 로그인한 계정을 그대로 씁니다. Macbak에서 계정을 따로 입력하지 않습니다.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             Section {

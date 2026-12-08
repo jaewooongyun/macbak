@@ -324,6 +324,7 @@ final class AIUsage {
     @ObservationIgnored private let isShown: @MainActor () -> Bool
     @ObservationIgnored private let defaults: UserDefaults?
     @ObservationIgnored private let home: String
+    @ObservationIgnored private let isInstalled: (UsageSource) -> Bool
     @ObservationIgnored private var task: Task<Void, Never>?
     /// Accounts whose tool wrote conversation logs since their last read.
     @ObservationIgnored private var active: Set<String> = []
@@ -337,13 +338,16 @@ final class AIUsage {
     ///   - defaults: `nil` keeps the switches in memory (snapshots, tests).
     ///   - home: where the tools keep their conversation logs.
     ///   - isShown: whether a window or the panel shows the numbers now.
+    ///   - isInstalled: whether the account's program is on this Mac; tests and snapshots give a fixed answer.
     ///   - read: the read itself; tests and snapshots give one that starts no program.
     init(defaults: UserDefaults? = .standard, home: String = NSHomeDirectory(), isShown: @escaping @MainActor () -> Bool = { false },
+         isInstalled: ((UsageSource) -> Bool)? = nil,
          read: @escaping @Sendable (UsageSource) async -> UsageReading = { source in
              await Task.detached(priority: .utility) { UsageReader.read(source) }.value
          }) {
         self.defaults = defaults
         self.home = home
+        self.isInstalled = isInstalled ?? { !UsageReader.installed($0, home: home).isEmpty }
         self.isShown = isShown
         self.read = read
         accounts = AITool.catalog.compactMap { tool in
@@ -354,7 +358,7 @@ final class AIUsage {
     /// For snapshots: the accounts given readings are on and hold them, applied in order. Reads are held, and the read
     /// itself starts nothing, so no program runs.
     static func fixture(claude: [UsageReading], codex: [UsageReading]) -> AIUsage {
-        let usage = AIUsage(defaults: nil, read: { _ in .unreadable })
+        let usage = AIUsage(defaults: nil, isInstalled: { _ in true }, read: { _ in .unreadable })
         usage.hold("fixture", true)
         for (id, readings) in [("claude-code", claude), ("codex", codex)] where !readings.isEmpty {
             usage.setOn(true, for: id)
@@ -367,6 +371,12 @@ final class AIUsage {
 
     /// Accounts that are on and installed, in catalog order.
     var shown: [UsageAccount] { accounts.filter(\.isShown) }
+    /// While every account is off: those whose program is on this Mac, so the screens keep the place the numbers would
+    /// take and point to Settings. Empty once any account is on, so a person who chose one is not asked about the other.
+    var offered: [UsageAccount] {
+        guard !accounts.contains(where: \.isOn) else { return [] }
+        return accounts.filter { isInstalled($0.source) }
+    }
     /// A shown account being read; one turned off mid-read does not count.
     var isReading: Bool { shown.contains(where: \.isReading) }
     /// The oldest time among the shown numbers, for "n분 전".

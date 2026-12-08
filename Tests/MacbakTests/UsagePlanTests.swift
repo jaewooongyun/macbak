@@ -105,6 +105,26 @@ private func settle(_ usage: AIUsage) async {
     #expect(fake.names.withLock { $0 }.count == 1)
 }
 
+@MainActor @Test func usageOffersInstalledAccountsOnlyWhileAllAreOff() {
+    // Both programs on this Mac and every account off, as on a first start: both keep their place.
+    let both = AIUsage(defaults: nil, isInstalled: { _ in true }, read: FakeReads(.unavailable).read)
+    both.hold("test", true)
+    #expect(both.offered.map(\.name) == ["Claude", "GPT"])
+    // Only Claude Code installed: GPT has nothing to read with, so it is not offered.
+    let claudeOnly = AIUsage(defaults: nil, isInstalled: { $0.account == "Claude" }, read: FakeReads(.unavailable).read)
+    #expect(claudeOnly.offered.map(\.name) == ["Claude"])
+    // One account on, even one whose program has since gone: the other is not asked about.
+    both.setOn(true, for: "claude-code")
+    #expect(both.offered.isEmpty)
+    let gone = AIUsage(defaults: nil, isInstalled: { _ in false }, read: FakeReads(.unavailable).read)
+    gone.hold("test", true)
+    gone.setOn(true, for: "codex")
+    #expect(gone.offered.isEmpty)
+    // Turned off again: offered once more.
+    both.setOn(false, for: "claude-code")
+    #expect(both.offered.count == 2)
+}
+
 @MainActor @Test func usageReadsNothingWhileLockedThenOnceOnUnlock() async {
     let fake = FakeReads(.windows([UsageWindow(minutes: nil, used: 19, resetsAt: nil)]))
     let usage = AIUsage(defaults: nil, read: fake.read)

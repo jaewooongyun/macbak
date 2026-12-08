@@ -106,6 +106,16 @@ enum DockIcon {
 @Observable
 final class AppNavigation {
     var requested: Screen?
+    /// The Settings tab shown; set before opening Settings for a section on one tab.
+    var settingsTab = SettingsTab.general
+
+    /// Settings at 일반, where the AI usage accounts are turned on. The menu bar panel does not activate the app, so
+    /// Settings would otherwise open behind other windows.
+    func openUsageSettings(_ openSettings: OpenSettingsAction) {
+        settingsTab = .general
+        NSApp.activate()
+        openSettings()
+    }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -274,6 +284,7 @@ struct MacbakApp: App {
 
         Settings {
             SettingsView()
+                .environment(navigation)
                 .environment(system)
                 .environment(menuBar)
                 .environment(usage)

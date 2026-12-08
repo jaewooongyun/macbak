@@ -160,3 +160,36 @@ struct UsageRefresh: View {
         }
     }
 }
+
+// Before any account is on, each place keeps the spot the numbers would take: a row per account whose program is on
+// this Mac, its bar empty and "꺼짐" where the number goes, and a way to Settings, where the accounts are turned on.
+
+/// An account not turned on yet: name, an empty bar and "꺼짐".
+struct UsageOffRow: View {
+    let account: UsageAccount
+    var nameWidth: CGFloat = 52
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Circle().fill(account.tool.vendor.tint).frame(width: 8, height: 8)
+            Text(account.name).frame(width: nameWidth, alignment: .leading)
+            // No fill: a zero bar still draws its rounded cap, which reads as a little used.
+            MeterBar(fraction: 0, tint: .clear)
+            Text("꺼짐").foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(account.name) 사용량 꺼짐")
+    }
+}
+
+/// Opens Settings at the AI usage accounts. It only opens Settings: turning an account on stays the person's choice there.
+struct UsageSettingsButton: View {
+    @Environment(AppNavigation.self) private var navigation
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        Button("설정에서 켜기…") { navigation.openUsageSettings(openSettings) }
+            .glassAction()
+            .help("설정의 'AI 사용량'에서 계정을 켭니다")
+    }
+}

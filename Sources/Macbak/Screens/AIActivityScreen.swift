@@ -35,9 +35,11 @@ struct AIActivityScreen: View {
         AITool.catalog.filter { $0.vendor == vendor && isVisible($0) }
     }
 
-    /// Vendors with a tool worth a row, or an account whose usage is on.
+    /// Vendors with a tool worth a row, or an account whose usage is on or can be turned on.
     private var visibleVendors: [AIVendor] {
-        AIVendor.allCases.filter { vendor in !tools(of: vendor).isEmpty || usage.shown.contains { $0.tool.vendor == vendor } }
+        AIVendor.allCases.filter { vendor in
+            !tools(of: vendor).isEmpty || (usage.shown + usage.offered).contains { $0.tool.vendor == vendor }
+        }
     }
 
     private var nowCard: some View {
@@ -124,6 +126,10 @@ private struct VendorCard: View {
                 UsageBlock(account: account)
                 Divider()
             }
+            ForEach(usage.offered.filter { $0.tool.vendor == vendor }) { account in
+                UsageOfferBlock(account: account)
+                Divider()
+            }
             ForEach(tools) { tool in
                 ToolActivity(tool: tool)
                 if tool.id != tools.last?.id { Divider() }
@@ -147,6 +153,22 @@ private struct UsageBlock: View {
             UsageWindowGrid(account: account, numberSize: 28)
         }
         .opacity(account.isFaded ? 0.45 : 1)
+    }
+}
+
+/// An account not turned on yet: its row with the bar empty, what turning it on shows, and the way to Settings.
+private struct UsageOfferBlock: View {
+    let account: UsageAccount
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            UsageOffRow(account: account, nameWidth: 60)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("켜면 이 계정의 한도를 얼마나 썼는지 보여 줍니다.").font(.callout).foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                UsageSettingsButton().controlSize(.small)
+            }
+        }
     }
 }
 

@@ -185,7 +185,24 @@ struct MenuBarPanel: View {
                 }
             }
             if let conversations { Text(conversations).font(.callout).foregroundStyle(.secondary) }
+            if !usage.offered.isEmpty {
+                Divider()
+                usageOffer
+            }
         }
+    }
+
+    /// Every account still off and its program installed: where the numbers would be, and the way to Settings.
+    private var usageOffer: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("사용량").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                UsageSettingsButton().controlSize(.small)
+            }
+            ForEach(usage.offered) { account in UsageOffRow(account: account) }
+        }
+        .font(.callout)
     }
 
     /// With usage turned on: each account with every window as a bar, 5시간 first, then the tools on one line, which
