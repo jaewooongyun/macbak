@@ -81,7 +81,7 @@ enum ProcessArguments {
 
     /// Where the process was started from, read the way its live path reads: absolute with links resolved, so a command
     /// linked into an app still belongs to the app. It outlives an update that replaced the file there, after which
-    /// `proc_pidpath` fails (ESRCH) though the process still runs. Nil when started by a relative path or nothing is there.
+    /// `proc_pidpath` can fail though the process still runs. Nil when started by a relative path or nothing is there.
     /// - Note: The kernel keeps the start path in the process's own memory, which the process can rewrite; tools run on
     ///   node are already told by arguments read from there.
     static func startPath(_ pid: pid_t) -> String? {
@@ -97,8 +97,9 @@ enum ProcessArguments {
     static func executable(in buffer: ArraySlice<UInt8>) -> String? {
         let start = buffer.startIndex + MemoryLayout<Int32>.size
         guard start < buffer.endIndex else { return nil }
-        let end = buffer[start...].firstIndex(of: 0) ?? buffer.endIndex
-        return end > start ? String(decoding: buffer[start..<end], as: UTF8.self) : nil
+        // Without its NUL the path may be cut short, and a cut path can still name a folder that exists.
+        guard let end = buffer[start...].firstIndex(of: 0), end > start else { return nil }
+        return String(decoding: buffer[start..<end], as: UTF8.self)
     }
 
     private static func procargs(_ pid: pid_t) -> ArraySlice<UInt8>? {
@@ -174,13 +175,9 @@ enum AIProcessSampler {
 
         for pid in pids.prefix(max(count, 0)) where pid > 0 {
             var facts = ProcessFacts(name: name(of: pid), path: path(of: pid))
-            // AI tools run as this user. A live process of ours that cannot be identified could be one of them; other
-            // users' processes, and ones that ended since the list was read, cannot. One an update left without a path
-            // (2026-12-07: 15 Claude Code sessions, every sample) is told by the path it was started from.
-            if facts.path.isEmpty, owner(of: pid) == me {
-                facts.path = ProcessArguments.startPath(pid) ?? ""
-                if facts.path.isEmpty { complete = false }
-            }
+            let told = identify(path: facts.path, mine: { owner(of: pid) == me }, started: { ProcessArguments.startPath(pid) })
+            facts.path = told.path
+            if !told.known { complete = false }
             var tool = classifier.tool(for: facts)
             if tool == nil, AIProcessClassifier.runtimes.contains(Substring(facts.name)) {
                 (facts.argv0, facts.script) = ProcessArguments.read(pid)
@@ -209,6 +206,16 @@ enum AIProcessSampler {
             usage[hit.tool] = entry
         }
         return Result(tools: Array(usage.values), cpuTimes: times, time: now, running: running, complete: complete)
+    }
+
+    /// The path a process is told by, and whether the sample can still say which tools are not running.
+    /// AI tools run as this user. A live process of ours that cannot be identified could be one of them; other users'
+    /// processes, and ones that ended since the list was read, cannot. One an update left without a path
+    /// (2026-12-07: 15 Claude Code sessions, every sample) is told by the path it was started from.
+    static func identify(path: String, mine: () -> Bool, started: () -> String?) -> (path: String, known: Bool) {
+        guard path.isEmpty, mine() else { return (path, true) }
+        let start = started() ?? ""
+        return (start, !start.isEmpty)
     }
 
     private static func name(of pid: pid_t) -> String {

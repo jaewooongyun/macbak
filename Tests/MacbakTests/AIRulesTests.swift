@@ -53,10 +53,26 @@ private func procargs(executable: String, _ arguments: [String]) -> ArraySlice<U
     #expect(AIProcessClassifier.tool(for: ProcessFacts(name: "codex", path: app)) == .chatGPT)
 
     // Started by a relative path, or nothing there now: it cannot be told, and the sample stays incomplete.
-    #expect(ProcessArguments.resolved("./codex") == nil)
+    #expect(ProcessArguments.resolved(".") == nil)
     #expect(ProcessArguments.resolved(root.appending(path: "gone/codex").path) == nil)
     #expect(ProcessArguments.executable(in: [1, 0, 0, 0][...]) == nil)
     #expect(ProcessArguments.executable(in: [1, 0, 0, 0, 0, 0][...]) == nil)
+    #expect(ProcessArguments.executable(in: [1, 0, 0, 0, 0x2F, 0x41][...]) == nil)
+}
+
+@Test func aProcessOfOursThatCannotBeToldLeavesTheSampleIncomplete() {
+    let unread: () -> String? = { Issue.record("start path read"); return nil }
+    // A live path is used as it is.
+    let live = AIProcessSampler.identify(path: "/bin/codex", mine: { true }, started: unread)
+    #expect(live.path == "/bin/codex" && live.known)
+    // Another user's process, or one already gone, cannot be an AI tool of ours.
+    let other = AIProcessSampler.identify(path: "", mine: { false }, started: unread)
+    #expect(other.path == "" && other.known)
+    // Ours without a path: told by where it was started, and unknown when that fails too.
+    let started = AIProcessSampler.identify(path: "", mine: { true }, started: { "/opt/claude.exe" })
+    #expect(started.path == "/opt/claude.exe" && started.known)
+    let lost = AIProcessSampler.identify(path: "", mine: { true }, started: { nil })
+    #expect(lost.path == "" && !lost.known)
 }
 
 @Test func geminiIsFoundByTheScriptItRunsOnNode() {
