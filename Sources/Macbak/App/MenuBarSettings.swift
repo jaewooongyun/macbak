@@ -18,7 +18,14 @@ struct MenuBarContent: Equatable {
 @Observable
 final class MenuBarSettings {
     /// Bound to `MenuBarExtra(isInserted:)`, so ⌘-dragging the item out of the menu bar also turns this off.
-    var isShown: Bool { didSet { save() } }
+    var isShown: Bool {
+        didSet {
+            save()
+            onShownChange()
+        }
+    }
+    /// The Dock icon follows whether the item is shown.
+    @ObservationIgnored var onShownChange: () -> Void = {}
     var content: MenuBarContent { didSet { save() } }
 
     @ObservationIgnored private let defaults: UserDefaults?

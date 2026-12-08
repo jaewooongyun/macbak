@@ -31,6 +31,73 @@ enum MainWindow {
     static var isOnScreen: Bool {
         NSApp.windows.contains { $0.isVisible && $0.occlusionState.contains(.visible) && $0.styleMask.contains(.titled) && !($0 is NSPanel) }
     }
+
+    /// Opens the main window and brings the app forward. The Dock icon comes back first, so the window opens with the
+    /// app's menu bar as well.
+    static func show(using open: OpenWindowAction) {
+        NSApp.setActivationPolicy(.regular)
+        open(id: "main")
+        NSApp.activate()
+    }
+}
+
+/// Quitting from the Dock or with ⌘Q leaves Macbak running in the menu bar: its windows close and it leaves the Dock.
+/// The panel's '종료' ends it, and so do logout, shutdown, an update and every quit while the menu bar item is hidden.
+@MainActor
+enum QuitPolicy {
+    enum Source: Equatable { case noEvent, dock, other }
+
+    /// Set by the panel's '종료' and by shutdown or logout: the next quit is real.
+    static var isConfirmed = false
+
+    static func quit() {
+        isConfirmed = true
+        NSApp.terminate(nil)
+    }
+
+    nonisolated static func intercepts(confirmed: Bool, menuBarShown: Bool, source: Source) -> Bool {
+        !confirmed && menuBarShown && source != .other
+    }
+
+    /// Measured 2026-12-08: the app menu's Quit (⌘Q) comes with no Apple event; the Dock's '종료' sends `aevt/quit` from
+    /// com.apple.dock; a script sends it from a process with no bundle. Logout adds a quit reason. Anything not known is
+    /// `.other`, so an unknown source quits. Sparkle's installer helper quits the app to install an update with
+    /// `NSRunningApplication.terminate`, an Apple event from its own process, so an update quits too.
+    nonisolated static func source(quit: Bool, reason: Bool, sender: String?) -> Source {
+        quit && !reason && sender == "com.apple.dock" ? .dock : .other
+    }
+
+    nonisolated static func source(of event: NSAppleEventDescriptor?) -> Source {
+        guard let event else { return .noEvent }
+        let quit = event.eventClass == AEEventClass(kCoreEventClass) && event.eventID == AEEventID(kAEQuitApplication)
+        let reason = event.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason)) != nil
+            || event.paramDescriptor(forKeyword: AEKeyword(kAEQuitReason)) != nil
+        let sender = event.attributeDescriptor(forKeyword: AEKeyword(keySenderPIDAttr))
+            .flatMap { NSRunningApplication(processIdentifier: $0.int32Value)?.bundleIdentifier }
+        return source(quit: quit, reason: reason, sender: sender)
+    }
+
+    /// In the Dock while a window is open, and always while the menu bar item is hidden, since the Dock is then the only
+    /// way back to the app.
+    nonisolated static func showsInDock(menuBarShown: Bool, hasWindow: Bool) -> Bool {
+        !menuBarShown || hasWindow
+    }
+}
+
+@MainActor
+enum DockIcon {
+    static var menuBarShown: () -> Bool = { true }
+
+    /// Open or minimized; a covered window counts, unlike for `MainWindow.isOnScreen`.
+    static func counts(_ window: NSWindow) -> Bool {
+        (window.isVisible || window.isMiniaturized) && window.styleMask.contains(.titled) && !(window is NSPanel)
+    }
+
+    static func update() {
+        let shows = QuitPolicy.showsInDock(menuBarShown: menuBarShown(), hasWindow: NSApp.windows.contains(where: counts))
+        let policy: NSApplication.ActivationPolicy = shows ? .regular : .accessory
+        if NSApp.activationPolicy() != policy { NSApp.setActivationPolicy(policy) }
+    }
 }
 
 /// A screen asked for from outside the main window, as by the menu bar's "골라서 정리". The window takes it and clears
@@ -46,15 +113,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     ///   which silently stops monitoring and the scheduled loop.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        MainActor.assumeIsolated {
+            let center = NotificationCenter.default
+            _ = center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { DockIcon.update() }
+            }
+            // A closing window is still visible; look again once it has gone.
+            _ = center.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { _ in
+                Task { @MainActor in DockIcon.update() }
+            }
+            _ = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willPowerOffNotification,
+                                                                  object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { QuitPolicy.isConfirmed = true }
+            }
+            // Started with no window, as at login: leaves the Dock once SwiftUI has opened what it restores.
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1))
+                DockIcon.update()
+            }
+        }
+    }
+
+    /// Quitting from the Dock or with ⌘Q closes the windows instead, and the app leaves the Dock (see `QuitPolicy`).
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MainActor.assumeIsolated {
+            let source = QuitPolicy.source(of: NSAppleEventManager.shared().currentAppleEvent)
+            guard QuitPolicy.intercepts(confirmed: QuitPolicy.isConfirmed, menuBarShown: DockIcon.menuBarShown(),
+                                        source: source) else { return .terminateNow }
+            for window in NSApp.windows where DockIcon.counts(window) { window.close() }
+            DockIcon.update()
+            return .terminateCancel
+        }
+    }
+
     /// A Dock click with no window open brings the main window back; a `Window` scene does not do this by itself.
     /// - Important: Checks the main window itself rather than `hasVisibleWindows`, which can count the menu bar item and
     ///   then leave the app with no window to show.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         MainActor.assumeIsolated {
-            if !MainWindow.isOnScreen {
-                MainWindow.open?(id: "main")
-                NSApp.activate()
-            }
+            if !MainWindow.isOnScreen, let open = MainWindow.open { MainWindow.show(using: open) }
         }
         return true
     }
@@ -68,7 +166,7 @@ struct MacbakApp: App {
     @State private var aiStorage: AIStorage
     @State private var cleanup: CleanupCoordinator
     @State private var runner: CleanupRunner
-    @State private var menuBar = MenuBarSettings()
+    @State private var menuBar: MenuBarSettings
     @State private var cleanupSettings: CleanupSettings
     @State private var navigation: AppNavigation
     @State private var updater = AppUpdater(bundle: .main)
@@ -79,6 +177,10 @@ struct MacbakApp: App {
         // One set of clean-up ages for every scan, the executor (through the saved values), the scheduled loop and the
         // memory screen's idle sessions.
         let cleanupSettings = CleanupSettings()
+        let menuBar = MenuBarSettings()
+        DockIcon.menuBarShown = { menuBar.isShown }
+        menuBar.onShownChange = { DockIcon.update() }
+        _menuBar = State(initialValue: menuBar)
         let system = SystemMonitor(isWindowShown: { MainWindow.isOnScreen || MenuBarPanel.isOpen }, ages: { cleanupSettings.ages })
         let ai = AIMonitor(isWindowShown: { MainWindow.isOnScreen || MenuBarPanel.isOpen })
         let cleanup = CleanupCoordinator(settings: cleanupSettings)

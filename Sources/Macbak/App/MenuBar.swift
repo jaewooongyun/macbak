@@ -293,8 +293,7 @@ struct MenuBarPanel: View {
     /// Opens the main window on a screen, whether it was open or not.
     private func openDashboard(_ screen: Screen) {
         navigation.requested = screen
-        openWindow(id: "main")
-        NSApp.activate()
+        MainWindow.show(using: openWindow)
     }
 
     /// The Trash, emptied by Finder on request. Its size stays unknown beforehand: macOS keeps the Trash private.
@@ -354,10 +353,7 @@ struct MenuBarPanel: View {
             }
             .font(.callout)
             HStack(spacing: 8) {
-                Button("Macbak 열기") {
-                    openWindow(id: "main")
-                    NSApp.activate()
-                }
+                Button("Macbak 열기") { MainWindow.show(using: openWindow) }
                 .glassAction()
                 // The panel does not activate the app, so Settings would otherwise open behind other windows.
                 Button("설정…") {
@@ -366,7 +362,8 @@ struct MenuBarPanel: View {
                 }
                 .glassAction()
                 Spacer()
-                Button("종료") { NSApp.terminate(nil) }
+                // The only quit that ends the app while it is in the menu bar; the Dock's and ⌘Q only close windows.
+                Button("종료") { QuitPolicy.quit() }
                     .glassAction()
                     .keyboardShortcut("q")
             }
