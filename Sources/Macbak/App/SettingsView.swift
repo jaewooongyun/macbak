@@ -18,6 +18,7 @@ struct SettingsView: View {
 /// The menu bar item and updates.
 struct GeneralSettingsView: View {
     @Environment(MenuBarSettings.self) private var settings
+    @Environment(AIUsage.self) private var usage
     @Environment(AppUpdater.self) private var updater
 
     var body: some View {
@@ -27,7 +28,7 @@ struct GeneralSettingsView: View {
                 Toggle(isOn: $settings.isShown) {
                     HStack(spacing: 6) {
                         Text("메뉴 막대에 Macbak 보기")
-                        InfoButton(text: "숨겨도 앱은 계속 실행됩니다. Dock 아이콘을 누르면 창이 다시 열립니다.")
+                        InfoButton(text: "보이는 동안에는 Dock 이나 ⌘Q 로 종료해도 창만 닫히고 메뉴 막대에 남습니다. 완전히 끝내려면 패널의 '종료'를 누릅니다. 숨기면 Dock 에 늘 있고 평소처럼 종료됩니다.")
                     }
                 }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -43,6 +44,11 @@ struct GeneralSettingsView: View {
                 Toggle(isOn: $settings.content.disk) {
                     Label("디스크 남은 공간", systemImage: "internaldrive")
                 }
+                Toggle(isOn: $settings.content.ai) {
+                    Label("AI 사용량", systemImage: "bubble.left")
+                }
+                // Needs an account turned on below; once on, it can always be turned off.
+                .disabled(!settings.content.ai && !usage.accounts.contains(where: \.isOn))
             } header: {
                 Text("보이는 항목")
             }
@@ -54,12 +60,28 @@ struct GeneralSettingsView: View {
             } header: {
                 Text("표시 방식")
             }
-            .disabled(!settings.isShown || (!settings.content.pulse && !settings.content.memory && !settings.content.disk))
+            .disabled(!settings.isShown
+                      || (!settings.content.pulse && !settings.content.memory && !settings.content.disk && !settings.content.ai))
 
             Section("미리 보기") {
                 MenuBarPreview()
             }
             .opacity(settings.isShown ? 1 : 0.4)
+
+            Section {
+                ForEach(usage.accounts) { account in
+                    Toggle(isOn: Binding(get: { account.isOn }, set: { usage.setOn($0, for: account.id) })) {
+                        Text(account.name)
+                        if let status = usageStatus(account) { Text(status) }
+                    }
+                    .disabled(!account.isOn && UsageReader.installed(account.source).isEmpty)
+                }
+            } header: {
+                HStack(spacing: 6) {
+                    Text("AI 사용량")
+                    InfoButton(text: Self.usageInfo)
+                }
+            }
 
             Section {
                 LabeledContent("현재 버전", value: updater.version)
@@ -72,9 +94,12 @@ struct GeneralSettingsView: View {
             } header: {
                 HStack(spacing: 6) {
                     Text("업데이트")
-                    InfoButton(text: (updater.automaticallyChecks
-                        ? "하루에 한 번 새 버전을 확인하고 있으면 설치할지 묻습니다."
-                        : "자동 확인이 꺼져 있어 '지금 확인'을 누를 때만 새 버전을 확인합니다.")
+                    InfoButton(text: (!updater.automaticallyChecks
+                        ? "자동 확인이 꺼져 있어 '지금 확인'을 누를 때만 새 버전을 확인합니다."
+                        : updater.automaticallyInstalls
+                        // Sparkle installs a downloaded update on a real quit, and asks after a week without one.
+                        ? "하루에 한 번 새 버전을 확인해 미리 받아 두고, 앱을 완전히 끝낼 때(패널의 '종료' 등) 설치합니다. 일주일 넘게 끝내지 않으면 설치할지 묻습니다."
+                        : "하루에 한 번 새 버전을 확인하고 있으면 설치할지 묻습니다.")
                         + " 업데이트를 확인하고 내려받을 때만 GitHub의 배포 위치에 접속합니다.")
                 }
             } footer: {
@@ -91,6 +116,21 @@ struct GeneralSettingsView: View {
         }
         .formStyle(.grouped)
     }
+
+    private func usageStatus(_ account: UsageAccount) -> String? {
+        guard account.isOn else { return UsageReader.installed(account.source).isEmpty ? "설치되지 않음" : nil }
+        if account.problem == .missing { return "설치되지 않음" }
+        if account.needsSignIn { return "로그인 필요" }
+        if let readAt = account.readAt { return readAt.formatted(.relative(presentation: .numeric)) + " 확인" }
+        return account.problem == nil ? "확인 중" : "읽지 못함"
+    }
+
+    static let usageInfo = """
+        켠 계정은 Macbak이 그 도구의 프로그램(Claude Code · GPT CLI)을 잠깐 실행해 회사 서버에 남은 한도를 묻습니다. \
+        프로그램이 이미 로그인한 정보를 그대로 쓰고, Macbak은 로그인 정보와 대화 내용을 읽지 않습니다. 묻는 동안 대화 기록은 남지 않습니다.
+
+        창이나 패널이 열려 있거나 이 Mac에서 대화 중이면 2분마다, 그 밖에는 15분마다 묻습니다. 화면이 잠겼거나 잠자는 동안에는 묻지 않습니다.
+        """
 }
 
 /// How long each kind of item waits before a clean-up may take it.
@@ -180,10 +220,11 @@ struct UserRulesView: View {
 struct MenuBarPreview: View {
     @Environment(SystemMonitor.self) private var system
     @Environment(MenuBarSettings.self) private var settings
+    @Environment(AIUsage.self) private var usage
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let image = MenuBarGlyph.image(for: settings.content, system: system)
+        let image = MenuBarGlyph.image(for: settings.content, system: system, usage: usage)
         VStack(alignment: .leading, spacing: 10) {
             // Side by side while the item is narrow; stacked once both strips no longer fit the window (every metric
             // with values and graphs is about 270pt), so the preview cannot widen the whole form past the window.

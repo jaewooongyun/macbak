@@ -169,6 +169,7 @@ enum AIProcessSampler {
         // A failed or full list may have left tools out, and "not seen" must not read as "not running".
         var complete = count > 0 && count < pids.count
         let me = getuid()
+        let ownID = getpid()
         var hits: [pid_t: Hit] = [:]
         var times: [pid_t: UInt64] = [:]
         var running: Set<String> = []
@@ -186,6 +187,10 @@ enum AIProcessSampler {
             guard let tool else { continue }
             // Running even when its usage cannot be read: dropping it here once let its cache count as unused.
             running.insert(tool.id)
+            // A program Macbak started to read the account's usage runs, so its caches stay in use, but it is not the
+            // person's session and its CPU and memory are not theirs.
+            let parentID = parent(of: pid)
+            if parentID == ownID { continue }
             if tool.process.needsArgv0, facts.argv0 == nil { facts.argv0 = ProcessArguments.read(pid).argv0 }
             guard let usage = resourceUsage(of: pid) else { continue }
 
@@ -193,7 +198,7 @@ enum AIProcessSampler {
             times[pid] = cpuTime
             var cpu = 0.0
             if elapsed > 0, let before = previous[pid], cpuTime >= before { cpu = Double(cpuTime - before) / elapsed * 100 }
-            hits[pid] = Hit(tool: tool, parent: parent(of: pid), argv0: facts.argv0, memory: usage.ri_phys_footprint, cpu: cpu)
+            hits[pid] = Hit(tool: tool, parent: parentID, argv0: facts.argv0, memory: usage.ri_phys_footprint, cpu: cpu)
         }
 
         var usage: [AITool: AIToolUsage] = [:]

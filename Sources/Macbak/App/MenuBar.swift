@@ -5,11 +5,12 @@ import SwiftUI
 struct MenuBarLabel: View {
     @Environment(SystemMonitor.self) private var system
     @Environment(MenuBarSettings.self) private var settings
+    @Environment(AIUsage.self) private var usage
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Image(nsImage: MenuBarGlyph.image(for: settings.content, system: system))
-            .accessibilityLabel(MenuBarGlyph.accessibilityText(for: settings.content, system: system))
+        Image(nsImage: MenuBarGlyph.image(for: settings.content, system: system, usage: usage))
+            .accessibilityLabel(MenuBarGlyph.accessibilityText(for: settings.content, system: system, usage: usage))
             .onAppear { if MainWindow.open == nil { MainWindow.open = openWindow } }
     }
 }
@@ -26,6 +27,7 @@ struct MenuBarPanel: View {
     @Environment(SystemMonitor.self) private var system
     @Environment(LoopScheduler.self) private var loop
     @Environment(AIMonitor.self) private var ai
+    @Environment(AIUsage.self) private var usage
     @Environment(AIStorage.self) private var storage
     @Environment(CleanupCoordinator.self) private var coordinator
     @Environment(CleanupRunner.self) private var runner
@@ -41,6 +43,14 @@ struct MenuBarPanel: View {
     @State private var run: RunProgress?
     /// What `run` is doing, for its wording and units.
     @State private var runKind = RunKind.cleanup
+    /// The AI row opened in place: `activityRow`, the only one that folds.
+    @State private var openAIRow: String?
+    private static let activityRow = "activity"
+
+    /// - Parameter openAIRow: the AI row open at first, for snapshots.
+    init(openAIRow: String? = nil) {
+        _openAIRow = State(initialValue: openAIRow)
+    }
 
     private enum RunKind { case cleanup, simulators, trash }
 
@@ -60,7 +70,9 @@ struct MenuBarPanel: View {
                 if let disk = system.disk { PanelModule { diskModule(disk) } }
             }
             .fixedSize(horizontal: false, vertical: true)
-            PanelModule { aiModule }
+            PanelModule {
+                if usage.shown.isEmpty { aiModule } else { aiUsageModule }
+            }
             PanelModule { cleanupModule }
             footer
         }
@@ -174,6 +186,96 @@ struct MenuBarPanel: View {
             }
             if let conversations { Text(conversations).font(.callout).foregroundStyle(.secondary) }
         }
+    }
+
+    /// With usage turned on: each account with every window as a bar, 5시간 first, then the tools on one line, which
+    /// opens in place for the details.
+    private var aiUsageModule: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                ModuleTitle("AI 활동", symbol: Screen.aiActivity.symbol)
+                Spacer(minLength: 8)
+                UsageRefresh()
+            }
+            ForEach(usage.shown) { account in usageRow(account) }
+            Divider()
+            activityRow
+        }
+    }
+
+    /// An account, a line for each window, 5시간 first: name, bar and number. A window from 80% adds its reset below.
+    private func usageRow(_ account: UsageAccount) -> some View {
+        let vendor = account.tool.vendor
+        let label = HStack(spacing: 8) {
+            Circle().fill(vendor.tint).frame(width: 8, height: 8)
+            Text(account.name).frame(width: 52, alignment: .leading)
+        }
+        return VStack(alignment: .leading, spacing: 6) {
+            if account.windows.isEmpty {
+                HStack(spacing: 8) {
+                    label
+                    Spacer(minLength: 8)
+                    Text(account.statusText ?? "").foregroundStyle(.secondary)
+                }
+                .help(account.needsSignIn ? "\(account.tool.name)에 로그인하면 다음 확인 때 보입니다." : "")
+            } else {
+                // By place: two windows of unknown length are both "한도".
+                ForEach(Array(account.windows.enumerated()), id: \.offset) { index, window in
+                    HStack(spacing: 8) {
+                        label.opacity(index == 0 ? 1 : 0)
+                        Text(window.name).foregroundStyle(.secondary).frame(width: 36, alignment: .leading)
+                        MeterBar(fraction: window.fraction, tint: window.tint(vendor))
+                        UsagePercent(window: window, font: .callout.monospacedDigit()).frame(minWidth: 46, alignment: .trailing)
+                    }
+                    if window.isNearLimit { ResetText(window: window).padding(.leading, 120) }  // under its bar
+                }
+                .opacity(account.isFaded ? 0.45 : 1)
+            }
+        }
+        .font(.callout)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(account.name) \(account.spokenSummary)")
+    }
+
+    /// The tools on one line; opened, the tools themselves and the recent conversations.
+    private var activityRow: some View {
+        let open = openAIRow == Self.activityRow
+        return VStack(alignment: .leading, spacing: 6) {
+            Button { toggleAIRow(Self.activityRow) } label: {
+                HStack(spacing: 8) {
+                    Text(ai.processSampledAt == nil ? "읽는 중…"
+                         : ai.tools.isEmpty ? "실행 중인 AI 도구가 없습니다"
+                         : "도구 \(ai.tools.count)개 · 세션 \(ai.totalSessions)개 · \(ai.tools.reduce(0) { $0 + $1.memory }.memoryText)")
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                    Spacer(minLength: 8)
+                    FoldChevron(open: open)
+                }
+                .font(.callout)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(open ? "펼침" : "접힘")
+            if open {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(ai.tools.prefix(3)) { usage in
+                        HStack(spacing: 8) {
+                            Circle().fill(usage.tool.vendor.tint).frame(width: 8, height: 8)
+                            Text(usage.tool.name).lineLimit(1)
+                            Spacer(minLength: 8)
+                            Text("CPU " + usage.cpu.percentText).foregroundStyle(.secondary)
+                            Text(usage.memory.memoryText).frame(width: 64, alignment: .trailing)
+                        }
+                        .font(.callout.monospacedDigit())
+                    }
+                    if let conversations { Text(conversations).font(.callout).foregroundStyle(.secondary) }
+                }
+            }
+        }
+    }
+
+    private func toggleAIRow(_ id: String) {
+        withAnimation(reduceMotion ? nil : Theme.stateChange) { openAIRow = openAIRow == id ? nil : id }
     }
 
     /// Conversations touched lately, from log file modification times only; nil before the first read.
@@ -389,6 +491,7 @@ struct MenuBarPanel: View {
             return
         }
         system.refreshAll()
+        usage.viewAppeared()
         Task { await scanIfStale() }
         Task { await readSimulators() }
     }

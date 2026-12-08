@@ -47,7 +47,8 @@ struct Freshness: View {
 
     private func label(now: Date) -> String {
         guard let date else { return "읽는 중" }
-        return "\(max(Int(now.timeIntervalSince(date)), 0))초 전"
+        let seconds = max(Int(now.timeIntervalSince(date)), 0)
+        return seconds < 60 ? "\(seconds)초 전" : "\(seconds / 60)분 전"
     }
 }
 

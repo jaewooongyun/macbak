@@ -5,6 +5,7 @@ import SwiftUI
 /// Everything here comes from `AITool.catalog`, so a new tool shows up without touching this file.
 struct AIActivityScreen: View {
     @Environment(AIMonitor.self) private var monitor
+    @Environment(AIUsage.self) private var usage
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -22,6 +23,7 @@ struct AIActivityScreen: View {
             .readableColumn()
         }
         .softScrollEdges()
+        .onAppear { usage.viewAppeared() }
     }
 
     /// A tool is worth a row when it runs, or has left logs or jobs behind.
@@ -33,8 +35,9 @@ struct AIActivityScreen: View {
         AITool.catalog.filter { $0.vendor == vendor && isVisible($0) }
     }
 
+    /// Vendors with a tool worth a row, or an account whose usage is on.
     private var visibleVendors: [AIVendor] {
-        AIVendor.allCases.filter { !tools(of: $0).isEmpty }
+        AIVendor.allCases.filter { vendor in !tools(of: vendor).isEmpty || usage.shown.contains { $0.tool.vendor == vendor } }
     }
 
     private var nowCard: some View {
@@ -101,15 +104,25 @@ private struct VendorCard: View {
     let vendor: AIVendor
     let tools: [AITool]
     @Environment(AIMonitor.self) private var monitor
+    @Environment(AIUsage.self) private var usage
 
     var body: some View {
         let running = tools.filter { monitor.usage(of: $0) != nil }.count
+        let accounts = usage.shown.filter { $0.tool.vendor == vendor }
         Card {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Circle().fill(vendor.tint).frame(width: 10, height: 10)
                 Text(vendor.name).font(.headline)
                 Spacer(minLength: 8)
-                Text(running > 0 ? "\(running)개 실행 중" : "실행 중 아님").font(.callout).foregroundStyle(.secondary)
+                if let account = accounts.first {
+                    UsageRefresh(account: account)
+                } else {
+                    Text(running > 0 ? "\(running)개 실행 중" : "실행 중 아님").font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            ForEach(accounts) { account in
+                UsageBlock(account: account)
+                Divider()
             }
             ForEach(tools) { tool in
                 ToolActivity(tool: tool)
@@ -119,27 +132,51 @@ private struct VendorCard: View {
     }
 }
 
+/// Every window of the account, big numbers side by side, 5시간 first, each with its bar and reset.
+private struct UsageBlock: View {
+    let account: UsageAccount
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let status = account.statusText {
+                Text(status).foregroundStyle(.secondary)
+                if account.needsSignIn {
+                    Text("\(account.tool.name)에 로그인하면 다음 확인 때 보입니다.").font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            UsageWindowGrid(account: account, numberSize: 28)
+        }
+        .opacity(account.isFaded ? 0.45 : 1)
+    }
+}
+
+/// A tool on one line, whether it runs and its sessions; opened, its recent conversations and background jobs.
 private struct ToolActivity: View {
     let tool: AITool
     @Environment(AIMonitor.self) private var monitor
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var open = false
 
     var body: some View {
         let usage = monitor.usage(of: tool)
+        let stats = monitor.activity?.sessions[tool.id]
+        let jobs = monitor.activity?.jobs[tool.id]
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: tool.symbol).foregroundStyle(.secondary).frame(width: 20)
-                Text(tool.name).font(.body.weight(.semibold))
-                Spacer(minLength: 8)
-                if let usage {
-                    StatusTag(title: usage.sessions > 0 ? "세션 \(usage.sessions)개" : "실행 중", symbol: "circle.fill", tint: .green)
-                        .font(.callout)
-                        .imageScale(.small)
+            if stats == nil && jobs == nil {
+                header(usage, opens: false)
+            } else {
+                Button {
+                    withAnimation(reduceMotion ? nil : Theme.stateChange) { open.toggle() }
+                } label: {
+                    header(usage, opens: true).contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityValue(open ? "펼침" : "접힘")
             }
-            if let stats = monitor.activity?.sessions[tool.id] {
+            if open, let stats {
                 ActivityLadder(stats: stats)
             }
-            if let jobs = monitor.activity?.jobs[tool.id] {
+            if open, let jobs {
                 // One line when it fits; then the title above the dots; in a narrow card, one dot per line.
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 14) {
@@ -157,6 +194,20 @@ private struct ToolActivity: View {
                 }
                 .font(.callout)
             }
+        }
+    }
+
+    private func header(_ usage: AIToolUsage?, opens: Bool) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: tool.symbol).foregroundStyle(.secondary).frame(width: 20)
+            Text(tool.name).font(.body.weight(.semibold))
+            Spacer(minLength: 8)
+            if let usage {
+                StatusTag(title: usage.sessions > 0 ? "세션 \(usage.sessions)개" : "실행 중", symbol: "circle.fill", tint: .green)
+                    .font(.callout)
+                    .imageScale(.small)
+            }
+            if opens { FoldChevron(open: open) }
         }
     }
 

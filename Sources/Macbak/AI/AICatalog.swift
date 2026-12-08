@@ -29,6 +29,8 @@ struct AITool: Identifiable, Sendable {
     var sessions: SessionLog?
     /// Where it keeps background jobs, if it runs any.
     var jobs: JobStore?
+    /// How to ask its own program for the account's usage limits, if it can tell.
+    var usage: UsageSource?
     /// Every folder it owns, summed for its storage total.
     var footprint: [StoragePath] = []
     /// Folders inside the footprint that may be cleaned.
@@ -75,6 +77,24 @@ struct SessionLog: Sendable {
     let root: String
     let fileExtension: String
     let layout: Layout
+}
+
+/// How to ask a tool's own command-line program for the signed-in account's usage limits. The program signs in by
+/// itself; Macbak never reads its tokens or keychain items.
+struct UsageSource: Sendable {
+    enum Dialect: Sendable {
+        /// Claude Code's SDK control requests over stream-json input and output.
+        case sdkControl
+        /// Codex's app-server JSON-RPC.
+        case appServer
+    }
+
+    /// The account's name on screen.
+    let account: String
+    let dialect: Dialect
+    /// Programs tried in order, absolute or under `~/`. A node script among them ends at once, as the app's PATH has no
+    /// node, and the next is tried.
+    let executables: [String]
 }
 
 /// Background jobs, one folder each, with a JSON state file of which only `field` is read.
@@ -153,6 +173,8 @@ extension AITool {
         process: ProcessRule(names: ["claude", "claude.exe"], installPaths: ["/@anthropic-ai/claude-code/"], sessions: .argv0("claude")),
         sessions: SessionLog(root: ".claude/projects", fileExtension: "jsonl", layout: .perProject()),
         jobs: JobStore(root: ".claude/jobs", sessions: ".claude/sessions"),
+        usage: UsageSource(account: "Claude", dialect: .sdkControl,
+                           executables: ["~/.local/bin/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]),
         footprint: [.home(".claude"), .home("Library/Caches/claude-cli-nodejs")],
         cleanable: [
             StorageArea(id: "mcp-logs", name: "오래된 MCP 서버 로그", symbol: "doc.text",
@@ -174,12 +196,22 @@ extension AITool {
     )
 
     static let codex = AITool(
-        id: "codex", name: "Codex", vendor: .openAI, symbol: "terminal",
+        id: "codex", name: "GPT CLI", vendor: .openAI, symbol: "terminal",
         process: ProcessRule(names: ["codex"], installPaths: ["/@openai/codex/"], sessions: .rootProcess),
         sessions: SessionLog(root: ".codex/sessions", fileExtension: "jsonl", layout: .anywhere),
+        // The npm package's `codex` is a node script; the native program it starts sits inside it, so it comes before
+        // `bin/codex`, which is that script for npm and the program itself for Homebrew's cask.
+        usage: UsageSource(account: "GPT", dialect: .appServer, executables: [
+            "/opt/homebrew/lib/node_modules/@openai/codex/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex",
+            "/usr/local/lib/node_modules/@openai/codex/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex",
+            "/usr/local/lib/node_modules/@openai/codex/node_modules/@openai/codex-darwin-x64/vendor/x86_64-apple-darwin/bin/codex",
+            "/opt/homebrew/bin/codex",
+            "/usr/local/bin/codex",
+            "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+        ]),
         footprint: [.home(".codex")],
         cleanable: [
-            StorageArea(id: "scratch", name: "Codex 임시 파일과 캐시", symbol: "terminal",
+            StorageArea(id: "scratch", name: "GPT CLI 임시 파일과 캐시", symbol: "terminal",
                         paths: [.home(".codex/.tmp"), .home(".codex/cache")], kind: .cache, sharedWith: ["chatgpt"]),
         ]
     )

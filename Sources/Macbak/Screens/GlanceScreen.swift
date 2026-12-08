@@ -4,6 +4,7 @@ import SwiftUI
 struct GlanceScreen: View {
     @Environment(SystemMonitor.self) private var system
     @Environment(AIMonitor.self) private var ai
+    @Environment(AIUsage.self) private var usage
     @Environment(AIStorage.self) private var storage
     @Environment(CleanupCoordinator.self) private var cleanup
     @Environment(LoopScheduler.self) private var loop
@@ -18,8 +19,9 @@ struct GlanceScreen: View {
                     if let memory = system.memory { memoryTile(memory).riseIn(1) }
                     if let disk = system.disk { diskTile(disk).riseIn(2) }
                     aiTile.riseIn(3)
-                    loopTile.riseIn(4)
-                    appsTile.riseIn(5).gridSpan(.max)
+                    if !usage.shown.isEmpty { usageTile.riseIn(4) }
+                    loopTile.riseIn(5)
+                    appsTile.riseIn(6).gridSpan(.max)
                 }
             }
             .readableColumn()
@@ -96,6 +98,26 @@ struct GlanceScreen: View {
                 }
             }
         }
+    }
+
+    /// Each account with every window, 5시간 first, two to a line: the numbers big enough to read at a glance.
+    private var usageTile: some View {
+        Tile(help: "AI 활동 화면 열기", action: { open(.aiActivity, $0) }) {
+            CardHeader("AI 사용량", symbol: "bubble.left") { OpenHint() }
+            ForEach(usage.shown) { account in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Circle().fill(account.tool.vendor.tint).frame(width: 8, height: 8)
+                        Text(account.name).font(.body.weight(.medium))
+                        Spacer(minLength: 8)
+                        if let status = account.statusText { Text(status).font(.callout).foregroundStyle(.secondary) }
+                    }
+                    UsageWindowGrid(account: account)
+                }
+                .opacity(account.isFaded ? 0.45 : 1)
+            }
+        }
+        .onAppear { usage.viewAppeared() }
     }
 
     private var loopTile: some View {

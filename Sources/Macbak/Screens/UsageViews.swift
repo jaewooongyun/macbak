@@ -1,0 +1,162 @@
+import SwiftUI
+
+// The AI usage looks the same wherever it shows (menu bar panel, 한눈에, AI 활동): every window of an account, 5시간
+// first, each a bar in the vendor's color, red from 80% with a warning mark beside the number, since color alone must
+// not carry the warning. Every number is the share used.
+
+extension UsageWindow {
+    var fraction: Double { min(max(used / 100, 0), 1) }
+
+    var symbol: String? { isAtLimit ? "exclamationmark.triangle.fill" : isNearLimit ? "exclamationmark.triangle" : nil }
+
+    func tint(_ vendor: AIVendor) -> Color { isNearLimit ? .red : vendor.tint }
+
+    /// "52분 뒤 리셋", "3시간 10분 뒤 리셋", "2일 4시간 뒤 리셋"; nil without a reset time or once it has passed.
+    func resetText(now: Date = .now) -> String? {
+        guard let resetsAt, resetsAt > now else { return nil }
+        let minutes = Int(resetsAt.timeIntervalSince(now) / 60)
+        let days = minutes / 1440, hours = minutes % 1440 / 60, rest = minutes % 60
+        let text = days > 0 ? "\(days)일" + (hours > 0 ? " \(hours)시간" : "")
+            : hours > 0 ? "\(hours)시간" + (rest > 0 ? " \(rest)분" : "")
+            : "\(max(rest, 1))분"
+        return text + " 뒤 리셋"
+    }
+
+    /// "1:40" or "3일": the time to reset, short enough for the menu bar.
+    func compactReset(now: Date = .now) -> String? {
+        guard let resetsAt, resetsAt > now else { return nil }
+        let minutes = Int(resetsAt.timeIntervalSince(now) / 60)
+        return minutes >= 1440 ? "\(minutes / 1440)일" : String(format: "%d:%02d", minutes / 60, minutes % 60)
+    }
+}
+
+extension UsageAccount {
+    /// What stands where the numbers would, or nil when there are numbers.
+    var statusText: String? {
+        if needsSignIn { return "로그인 필요" }
+        guard windows.isEmpty else { return nil }
+        return problem == nil ? "확인 중" : "읽지 못함"
+    }
+
+    /// "5시간 28%, 주간 41%", or the status: what VoiceOver reads for the account.
+    var spokenSummary: String {
+        windows.isEmpty ? statusText ?? "" : windows.map { "\($0.name) \($0.used.percentText)" }.joined(separator: ", ")
+    }
+
+    /// Numbers that may be behind: the last read failed, or a read is under way after a long gap.
+    var isFaded: Bool { isStale || isCatchingUp }
+}
+
+/// "⚠︎ 85%": the number with its warning mark.
+struct UsagePercent: View {
+    let window: UsageWindow
+    var font: Font = .body.monospacedDigit()
+
+    var body: some View {
+        HStack(spacing: 3) {
+            if let symbol = window.symbol { Image(systemName: symbol).foregroundStyle(.red) }
+            Text(window.used.percentText)
+        }
+        .font(font)
+    }
+}
+
+/// "52분 뒤 리셋", or "5시간 · 52분 뒤 리셋" with the window's name. Updates once a minute, which is all it needs.
+struct ResetText: View {
+    let window: UsageWindow
+    var named = false
+
+    var body: some View {
+        TimelineView(.everyMinute) { context in
+            if let text = window.resetText(now: context.date) {
+                Text(named ? "\(window.name) · \(text)" : text).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// The fold mark of a row that opens in place (the disk screen's kind rows).
+struct FoldChevron: View {
+    let open: Bool
+
+    var body: some View {
+        Image(systemName: open ? "chevron.down" : "chevron.right")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.tertiary)
+            .frame(width: 12)
+    }
+}
+
+/// One window spelled out: name and number, the bar, then the reset.
+struct UsageWindowRow: View {
+    let window: UsageWindow
+    let vendor: AIVendor
+    /// A big rolling number, as the screens show it.
+    var numberSize: CGFloat = 22
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(window.name).font(.callout).foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                if let symbol = window.symbol { Image(systemName: symbol).foregroundStyle(.red) }
+                RollingText(text: window.used.percentText, value: window.used, size: numberSize)
+            }
+            MeterBar(fraction: window.fraction, tint: window.tint(vendor))
+            ResetText(window: window)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// An account's windows two to a line, 5시간 first, so the main window and the weekly one read together.
+/// - Note: Plain stacks rather than a lazy grid, which snapshots may not draw.
+struct UsageWindowGrid: View {
+    let account: UsageAccount
+    var numberSize: CGFloat = 22
+
+    var body: some View {
+        let windows = account.windows
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(Array(stride(from: 0, to: windows.count, by: 2)), id: \.self) { start in
+                HStack(alignment: .top, spacing: 24) {
+                    ForEach(start..<min(start + 2, windows.count), id: \.self) { index in
+                        UsageWindowRow(window: windows[index], vendor: account.tool.vendor, numberSize: numberSize)
+                            .frame(maxWidth: .infinity)
+                    }
+                    // A lone window keeps its half, so columns line up across accounts.
+                    if start + 1 == windows.count { Color.clear.frame(maxWidth: .infinity, maxHeight: 0) }
+                }
+            }
+        }
+    }
+}
+
+/// The refresh button beside the time the numbers were read: one account's, or the oldest of all.
+struct UsageRefresh: View {
+    var account: UsageAccount?
+    @Environment(AIUsage.self) private var usage
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if account?.isReading ?? usage.isReading {
+                Text("확인 중").font(.callout).foregroundStyle(.secondary)
+            } else if let readAt = account.map(\.readAt) ?? usage.readAt {
+                // No numbers yet: the account's own line says why, so no age stands here.
+                Freshness(date: readAt)
+            }
+            // Off for 30 seconds after a read; the clock, which nothing observes, turns it back on.
+            TimelineView(.periodic(from: .now, by: 5)) { context in
+                Button {
+                    usage.refresh()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .buttonStyle(.borderless)
+                .disabled(!usage.canRefresh(now: context.date))
+                .help("사용량 새로 읽기")
+                .accessibilityLabel("사용량 새로 읽기")
+            }
+        }
+    }
+}

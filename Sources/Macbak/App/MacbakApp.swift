@@ -163,6 +163,7 @@ struct MacbakApp: App {
     @State private var system: SystemMonitor
     @State private var loop: LoopScheduler
     @State private var ai: AIMonitor
+    @State private var usage: AIUsage
     @State private var aiStorage: AIStorage
     @State private var cleanup: CleanupCoordinator
     @State private var runner: CleanupRunner
@@ -183,6 +184,8 @@ struct MacbakApp: App {
         _menuBar = State(initialValue: menuBar)
         let system = SystemMonitor(isWindowShown: { MainWindow.isOnScreen || MenuBarPanel.isOpen }, ages: { cleanupSettings.ages })
         let ai = AIMonitor(isWindowShown: { MainWindow.isOnScreen || MenuBarPanel.isOpen })
+        // Reads only the accounts turned on in Settings, and only when the numbers are seen or may have changed.
+        let usage = AIUsage(isShown: { MainWindow.isOnScreen || MenuBarPanel.isOpen })
         let cleanup = CleanupCoordinator(settings: cleanupSettings)
         let storage = AIStorage(settings: cleanupSettings)
         // Both clean-up screens and the loop hand rows to one runner, which checks each against these lists again
@@ -211,6 +214,8 @@ struct MacbakApp: App {
         system.start()
         loop.start()
         ai.start()
+        usage.start()
+        _usage = State(initialValue: usage)
         _system = State(initialValue: system)
         _loop = State(initialValue: loop)
         _ai = State(initialValue: ai)
@@ -230,6 +235,7 @@ struct MacbakApp: App {
                 .environment(system)
                 .environment(loop)
                 .environment(ai)
+                .environment(usage)
                 .environment(aiStorage)
                 .environment(cleanup)
                 .environment(runner)
@@ -253,6 +259,7 @@ struct MacbakApp: App {
                 .environment(system)
                 .environment(loop)
                 .environment(ai)
+                .environment(usage)
                 .environment(aiStorage)
                 .environment(cleanup)
                 .environment(runner)
@@ -261,6 +268,7 @@ struct MacbakApp: App {
             MenuBarLabel()
                 .environment(system)
                 .environment(menuBar)
+                .environment(usage)
         }
         .menuBarExtraStyle(.window)
 
@@ -268,6 +276,7 @@ struct MacbakApp: App {
             SettingsView()
                 .environment(system)
                 .environment(menuBar)
+                .environment(usage)
                 .environment(updater)
                 .environment(cleanupSettings)
                 .environment(cleanup)

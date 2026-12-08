@@ -38,6 +38,18 @@ enum SnapshotRunner {
         }
         print("  tools:", ai.tools.map { "\($0.tool.name) p\($0.processes) s\($0.sessions)" }.joined(separator: ", "))
 
+        // Fixture usage: two accounts with fixed numbers, and every account off as on a first start. No program runs.
+        // Claude's 5시간 near its limit, its 주간 not; GPT with a seat's one 한도, as measured on 2026-12-08.
+        let usage = AIUsage.fixture(claude: [.windows([UsageWindow(minutes: 300, used: 82, resetsAt: .now + 3_150),
+                                                       UsageWindow(minutes: 10_080, used: 41, resetsAt: .now + 266_000)])],
+                                    codex: [.windows([UsageWindow(minutes: nil, used: 24, resetsAt: .now + 1_900_000)])])
+        // At the limit and behind (the last read failed), and signed out.
+        let limited = AIUsage.fixture(claude: [.windows([UsageWindow(minutes: 300, used: 100, resetsAt: .now + 6_000),
+                                                         UsageWindow(minutes: 10_080, used: 62, resetsAt: .now + 266_000)]),
+                                               .unreadable],
+                                      codex: [.signedOut])
+        let off = AIUsage.fixture(claude: [], codex: [])
+
         // Fixture candidates: rendering must never scan or touch the real clean-up targets.
         let cleanup = CleanupCoordinator(fixture: [.xcode: CleanupCandidate.samples, .general: CleanupCandidate.generalSamples],
                                          explorer: CacheExplorer(fixture: .exploring(done: 2, total: 4, current: ".cache/codex-runtimes")))
@@ -49,13 +61,13 @@ enum SnapshotRunner {
         for (name, look) in looks {
             for screen in Screen.allCases {
                 for (suffix, size) in sizes where suffix.isEmpty || name == "light" {
-                    let view = ContentView(selection: screen).environment(system).environment(loop).environment(ai).environment(aiStorage)
+                    let view = ContentView(selection: screen).environment(system).environment(loop).environment(ai).environment(usage).environment(aiStorage)
                         .environment(cleanup).environment(CleanupRunner()).environment(AppNavigation())
                     failures += render(view, size: size, look: look, to: outputDirectory.appendingPathComponent("\(screen.rawValue)-\(name)\(suffix).png"))
                 }
                 // The clean-up groups sit below the fold; a tall render shows all of them at once.
                 if screen == .disk {
-                    let view = ContentView(selection: screen).environment(system).environment(loop).environment(ai).environment(aiStorage)
+                    let view = ContentView(selection: screen).environment(system).environment(loop).environment(ai).environment(usage).environment(aiStorage)
                         .environment(cleanup).environment(CleanupRunner()).environment(AppNavigation())
                     failures += render(view, size: NSSize(width: 1180, height: 3600), look: look, to: outputDirectory.appendingPathComponent("disk-\(name)-tall.png"))
                     // The narrowest window too, where the folded group's icons must still sit on the list rows' column.
@@ -65,17 +77,28 @@ enum SnapshotRunner {
                 }
             }
             // .zero = size to fit, the way the real menu bar panel sizes itself (a fixed height hid a truncation bug).
-            let panel = MenuBarPanel().environment(system).environment(loop).environment(ai).environment(aiStorage).environment(cleanup).environment(CleanupRunner()).environment(AppNavigation())
-            failures += render(panel, size: .zero, look: look, to: outputDirectory.appendingPathComponent("menubar-\(name).png"))
+            func panel(_ usage: AIUsage, open: String? = nil) -> some View {
+                MenuBarPanel(openAIRow: open).environment(system).environment(loop).environment(ai).environment(usage).environment(aiStorage)
+                    .environment(cleanup).environment(CleanupRunner()).environment(AppNavigation())
+            }
+            failures += render(panel(off), size: .zero, look: look, to: outputDirectory.appendingPathComponent("menubar-\(name).png"))
+            // Usage on: the AI module turns into a line per window; then the tools row open, and the limit, behind and signed out.
+            failures += render(panel(usage), size: .zero, look: look, to: outputDirectory.appendingPathComponent("menubar-usage-\(name).png"))
+            if name == "light" {
+                failures += render(panel(usage, open: "activity"), size: .zero, look: look,
+                                   to: outputDirectory.appendingPathComponent("menubar-usage-open-light.png"))
+                failures += render(panel(limited), size: .zero, look: look,
+                                   to: outputDirectory.appendingPathComponent("menubar-usage-limit-light.png"))
+            }
             // Rendered from inside the built app, whose bundle would turn a real updater on; this one never starts.
             let updater = AppUpdater.disabled(reason: "미리 보기에서는 업데이트를 확인하지 않습니다.")
-            let settings = SettingsView().environment(system).environment(MenuBarSettings(defaults: nil)).environment(updater)
+            let settings = SettingsView().environment(system).environment(MenuBarSettings(defaults: nil)).environment(off).environment(updater)
                 .environment(CleanupSettings(defaults: nil)).environment(cleanup)
             failures += render(settings, size: .zero, look: look, to: outputDirectory.appendingPathComponent("settings-\(name).png"))
             // Everything on: the widest menu bar item, whose preview once overflowed the settings window.
             let everything = MenuBarSettings(defaults: nil)
-            everything.content = MenuBarContent(pulse: true, memory: true, disk: true, value: true, graph: true)
-            failures += render(SettingsView().environment(system).environment(everything).environment(updater)
+            everything.content = MenuBarContent(pulse: true, memory: true, disk: true, ai: true, value: true, graph: true)
+            failures += render(SettingsView().environment(system).environment(everything).environment(usage).environment(updater)
                 .environment(CleanupSettings(defaults: nil)).environment(cleanup), size: .zero, look: look,
                                to: outputDirectory.appendingPathComponent("settings-all-\(name).png"))
             // A clean-up part way, as the menu bar panel shows it, with its stop button.
@@ -86,7 +109,7 @@ enum SnapshotRunner {
             // The last look before deleting: every row ticked, the simulator's loss said again under its path.
             failures += render(ConfirmCleanupSheet(items: CleanupCandidate.samples.filter(\.isSelectable), confirm: {}),
                                size: .zero, look: look, to: outputDirectory.appendingPathComponent("confirm-\(name).png"))
-            failures += render(GlyphCatalog(system: system), size: .zero, look: look, to: outputDirectory.appendingPathComponent("glyphs-\(name).png"))
+            failures += render(GlyphCatalog(system: system, usage: usage, limited: limited), size: .zero, look: look, to: outputDirectory.appendingPathComponent("glyphs-\(name).png"))
             failures += render(PulseExamples(), size: .zero, look: look, to: outputDirectory.appendingPathComponent("pulse-examples-\(name).png"))
         }
         exit(failures == 0 ? 0 : 1)
@@ -138,6 +161,8 @@ enum SnapshotRunner {
     /// Every menu bar combination on a light and a dark strip, with its width — the menu bar itself cannot be captured.
     private struct GlyphCatalog: View {
         let system: SystemMonitor
+        let usage: AIUsage
+        let limited: AIUsage
 
         private static let cases: [(String, MenuBarContent)] = [
             ("맥박 숫자", MenuBarContent(pulse: true, memory: false, disk: false, value: true, graph: false)),
@@ -152,12 +177,18 @@ enum SnapshotRunner {
             ("둘 다 숫자+그래프", MenuBarContent(memory: true, disk: true, value: true, graph: true)),
             ("아이콘만", MenuBarContent(memory: true, disk: true, value: false, graph: false)),
             ("항목 없음", MenuBarContent(memory: false, disk: false, value: true, graph: false)),
+            ("AI 숫자 (경고)", MenuBarContent(memory: false, disk: false, ai: true, value: true, graph: false)),
+            ("AI 아이콘만", MenuBarContent(memory: false, disk: false, ai: true, value: false, graph: false)),
+            ("메모리+AI 숫자", MenuBarContent(memory: true, disk: false, ai: true, value: true, graph: false)),
+            (limitedRow, MenuBarContent(memory: false, disk: false, ai: true, value: true, graph: false)),
         ]
+        /// Drawn from the second fixture: at the limit, and behind.
+        private static let limitedRow = "AI 한도 · 오래됨"
 
         var body: some View {
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
                 ForEach(Self.cases, id: \.0) { title, content in
-                    let image = MenuBarGlyph.image(for: content, system: system)
+                    let image = MenuBarGlyph.image(for: content, system: system, usage: title == Self.limitedRow ? limited : usage)
                     GridRow {
                         Text(title).font(.body)
                         strip(image, .light)
