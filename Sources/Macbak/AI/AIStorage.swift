@@ -2,16 +2,6 @@ import Foundation
 import Observation
 
 enum AIStorageRules {
-    /// - Parameter staleAfter: the finished-job age picked in Settings.
-    /// - Returns: nil when the job should not be listed at all: it finished recently, so its results may still be wanted.
-    static func jobScratchEvidence(state: String?, store: JobStore, newestFileAge: TimeInterval,
-                                   staleAfter: TimeInterval = CleanupAges().seconds(.aiJobScratch)) -> Evidence? {
-        if store.isAlive(state) { return Evidence(verified: true, inUse: true, regenerable: false) }
-        guard let state, store.finished.contains(state) else { return Evidence() }
-        guard newestFileAge >= staleAfter else { return nil }
-        return Evidence(verified: true, inUse: false, regenerable: false, userData: true)
-    }
-
     /// `nil` means "could not tell", which keeps the item protected.
     static func inUse(_ running: Set<String>?, any tools: [String]) -> Bool? {
         running.map { running in tools.contains { running.contains($0) } }
@@ -123,13 +113,17 @@ enum AIStorageScanner {
                 add(candidate(for: area, id: "\(tool.id).\(area.id)", owner: tool.name, home: home, now: started,
                               running: running, tools: [tool.id] + area.sharedWith, openFiles: openFiles))
             }
-            if let jobs = tool.jobs { jobCandidates(tool: tool, store: jobs, home: home, now: started, ages: ages).forEach(add) }
             if let log = tool.sessions { add(oldLogCandidate(tool: tool, log: log, home: home, now: started, ages: ages)) }
         }
         for area in shared {
             add(candidate(for: area, id: "shared.\(area.id)", owner: nil, home: home, now: started,
                           running: nil, tools: [], openFiles: openFiles))
         }
+        // Each job's scratch folder as its own row, judged as the disk screen judges it (same id), so a person can pick
+        // one here. Not through `add`: a folder the deadline cut short is a 0-byte row that must still show as not read.
+        let jobs = ScanContext(home: home, now: started, openFiles: openFiles, runningBundleIDs: [], installedBundleIDs: [],
+                               ages: ages, deadline: ContinuousClock.now + .seconds(90))
+        candidates += JobScratchScanner.scan(jobs, catalog: catalog)
 
         var totals = catalog.filter { !$0.footprint.isEmpty }.map { tool in
             let size = FolderScanner.size(of: tool.footprint, home: home, budget: 4)
@@ -205,7 +199,13 @@ enum AIStorageScanner {
         if case .shared = area.kind { inUse = nil }
         var evidence = AIStorageRules.evidence(for: area.kind, inUse: inUse)
         if !complete { evidence.verified = nil }
-        if let alarm { evidence.protectedReason = CacheRules.alarmReason(alarm) }
+        if let alarm {
+            evidence.protectedReason = CacheRules.alarmReason(alarm)
+        } else if inUse == true, let running {
+            // Say which tool keeps it, not just that something does; open files alone keep the usual reason.
+            let names = tools.filter(running.contains).map { id in AITool.catalog.first { $0.id == id }?.name ?? id }
+            if !names.isEmpty { evidence.protectedReason = names.joined(separator: " · ") + " 실행 중이라 보호합니다" }
+        }
         var guards = CleanupGuards()
         if case .stale = area.kind {} else { guards.toolIDs = tools }
         var row = CleanupCandidate(id: id, name: area.name, detail: detail, symbol: area.symbol, bytes: bytes,
@@ -220,37 +220,6 @@ enum AIStorageScanner {
             row.toolCommand = CacheRules.devRow(".cache/uv")?.command
         }
         return row
-    }
-
-    /// Job scratch files grouped by what each job's state allows.
-    private static func jobCandidates(tool: AITool, store: JobStore, home: URL, now: Date, ages: CleanupAges) -> [CleanupCandidate] {
-        var finished = FolderSize(), running = FolderSize(), unknown = FolderSize()
-        var finishedCount = 0, recentCount = 0, runningCount = 0, unknownCount = 0
-        for job in store.jobFolders(home: home) {
-            let state = store.state(of: job)
-            let scratch = FolderScanner.size(of: job.appending(path: store.scratch), budget: 2)
-            let age = scratch.newest.map { now.timeIntervalSince($0) } ?? .infinity
-            guard let evidence = AIStorageRules.jobScratchEvidence(state: state, store: store, newestFileAge: age,
-                                                                   staleAfter: ages.seconds(.aiJobScratch)) else {
-                recentCount += 1
-                continue
-            }
-            switch evaluate(evidence).status {
-            case .review: finished.add(scratch); finishedCount += 1
-            case .protected where store.isAlive(state): running.add(scratch); runningCount += 1
-            default: unknown.add(scratch); unknownCount += 1
-            }
-        }
-        let days = ages.aiJobScratch
-        return [
-            CleanupCandidate(id: "\(tool.id).jobs-finished", name: "끝난 \(tool.name) 작업의 임시 파일",
-                             detail: "작업 \(finishedCount)개 · \(days)일 넘게 그대로 · 최근에 끝난 \(recentCount)개 제외", symbol: "doc.on.doc",
-                             bytes: finished.bytes, evidence: Evidence(verified: true, inUse: false, regenerable: false, userData: true), lowerBound: finished.partial),
-            CleanupCandidate(id: "\(tool.id).jobs-running", name: "진행 중인 \(tool.name) 작업", detail: "작업 \(runningCount)개 · 실행 중이거나 입력을 기다리는 중",
-                             symbol: "gearshape.2", bytes: running.bytes, evidence: Evidence(verified: true, inUse: true, regenerable: false), lowerBound: running.partial),
-            CleanupCandidate(id: "\(tool.id).jobs-unknown", name: "상태를 읽지 못한 \(tool.name) 작업", detail: "작업 \(unknownCount)개",
-                             symbol: "questionmark.folder", bytes: unknown.bytes, evidence: Evidence(), lowerBound: unknown.partial),
-        ]
     }
 
     private static func oldLogCandidate(tool: AITool, log: SessionLog, home: URL, now: Date, ages: CleanupAges) -> CleanupCandidate {

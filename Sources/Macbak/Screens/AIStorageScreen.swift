@@ -3,10 +3,13 @@ import SwiftUI
 struct AIStorageScreen: View {
     @Environment(AIStorage.self) private var storage
     @Environment(AIMonitor.self) private var monitor
+    @Environment(CleanupCoordinator.self) private var cleanup
 
     var body: some View {
         CleanupBoard(
-            candidates: storage.report?.candidates ?? [],
+            // Its own rows, with the finished jobs as the later of the two job scans saw them: what a run checks.
+            candidates: CleanupCandidate.merged(cleanup.all.filter(\.isJobScratch), storage.report?.candidates ?? [],
+                                                jobsRead: (cleanup.projectsScannedAt, storage.report?.scannedAt)),
             title: "정리 후보",
             scanning: storage.scanning,
             onFinished: { Task { await storage.scan(using: monitor) } }
@@ -68,6 +71,9 @@ struct AIStorageScreen: View {
     /// The card's ⓘ: what the scan reads, and what "≥" means.
     static let info = """
         AI 도구 폴더 안 파일의 이름, 크기, 날짜와 백그라운드 작업의 상태 값만 읽습니다. 대화 내용은 읽지 않습니다.
+
+        끝난 백그라운드 작업의 임시 파일은 작업마다 한 줄씩 보여 주고 직접 골라야 지웁니다. 디스크 화면과 같은 목록입니다. \
+        진행 중이거나 최근에 끝난 작업은 목록에 없습니다.
 
         ≥는 크기를 끝까지 재지 못해 실제로는 그보다 크다는 뜻입니다.
         """

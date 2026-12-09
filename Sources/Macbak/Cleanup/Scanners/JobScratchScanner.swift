@@ -50,10 +50,13 @@ enum JobScratch {
     }
 }
 
-/// Rows for finished AI jobs' scratch folders, for the expanded scan only; the AI storage screen lists them, unchosen.
+/// Rows for finished AI jobs' scratch folders, one per job, unchosen: the disk screen's expanded scan and the AI storage
+/// scan both list them, under the same ids.
 enum JobScratchScanner {
-    static func scan(_ context: ScanContext, judge: ProjectOutputScanner.Judge = TargetGrant.evaluate) -> [CleanupCandidate] {
-        AITool.catalog.flatMap { tool -> [CleanupCandidate] in
+    /// - Parameter catalog: the tools whose job stores to read.
+    static func scan(_ context: ScanContext, catalog: [AITool] = AITool.catalog,
+                     judge: ProjectOutputScanner.Judge = TargetGrant.evaluate) -> [CleanupCandidate] {
+        catalog.flatMap { tool -> [CleanupCandidate] in
             guard let store = tool.jobs else { return [] }
             return store.jobFolders(home: context.home).compactMap { job in
                 let tmp = job.appending(path: store.scratch)

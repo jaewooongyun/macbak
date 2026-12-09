@@ -140,6 +140,23 @@ struct ExploreInput: Sendable, Hashable {
 }
 
 extension CleanupCandidate {
+    /// A finished AI job's scratch folder, which the disk's expanded scan and the AI storage scan both list.
+    var isJobScratch: Bool { targets.contains { $0.grant?.kind == .jobScratch } }
+
+    /// The disk's rows and the AI storage scan's together. Both scans list every finished AI job, so the job rows come
+    /// whole from the one that read the jobs last (`jobsRead`, nil for a side that has not): a job it no longer lists is
+    /// gone or no longer finished, and its verdict is the one a run checks. The other rows never share an id.
+    static func merged(_ disk: [CleanupCandidate], _ storage: [CleanupCandidate],
+                       jobsRead: (disk: Date?, storage: Date?)) -> [CleanupCandidate] {
+        let fromDisk = (jobsRead.disk ?? .distantPast) >= (jobsRead.storage ?? .distantPast)
+        return disk.filter { fromDisk || !$0.isJobScratch } + storage.filter { !fromDisk || !$0.isJobScratch }
+    }
+
+    /// The same for the app's two scans, as screens, the menu bar and runs read them.
+    @MainActor static func merged(_ cleanup: CleanupCoordinator, _ storage: AIStorage) -> [CleanupCandidate] {
+        merged(cleanup.all, storage.report?.candidates ?? [], jobsRead: (cleanup.projectsScannedAt, storage.report?.scannedAt))
+    }
+
     /// Sample rows only — nothing here is read from or applied to the disk. Targets point nowhere real; a scanned row always
     /// has one, and the disk summary counts only rows with something to delete.
     static let samples: [CleanupCandidate] = {

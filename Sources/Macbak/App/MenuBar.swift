@@ -389,7 +389,7 @@ struct MenuBarPanel: View {
     /// What only the dashboard offers — rows that need a choice or that no curated source vouches for — and what the
     /// on-device model is doing with them.
     private var deepRow: some View {
-        let more = (coordinator.all + (storage.report?.candidates ?? [])).filter { $0.isSelectable && !$0.isShallow }
+        let more = CleanupCandidate.merged(coordinator, storage).filter { $0.isSelectable && !$0.isShallow }
         let bytes = more.reduce(Int64(0)) { $0 + $1.bytes }
         let suggested = more.filter { $0.aiEvidence != nil }.count
         let detail: String = switch coordinator.explorer.phase {

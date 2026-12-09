@@ -201,7 +201,7 @@ struct MacbakApp: App {
         // Both clean-up screens and the loop hand rows to one runner, which checks each against these lists again
         // before deleting, and never overlaps a disk scan. The AI storage scan (most of a minute) is not waited for; it
         // starts no new reading while a run deletes, and drops what was deleted meanwhile when its report lands.
-        let runner = CleanupRunner(latest: { id in (cleanup.all + (storage.report?.candidates ?? [])).first { $0.id == id } },
+        let runner = CleanupRunner(latest: { id in CleanupCandidate.merged(cleanup, storage).first { $0.id == id } },
                                    settle: { await cleanup.settled() },
                                    forget: { ids in
                                        cleanup.forget(ids)
@@ -218,7 +218,7 @@ struct MacbakApp: App {
             await ai.wake()
             await storage.scan(using: ai)
             guard cleanup.scannedAt != nil,
-                  let deleted = await runner.runShallow(cleanup.all + (storage.report?.candidates ?? [])) else { return nil }
+                  let deleted = await runner.runShallow(CleanupCandidate.merged(cleanup, storage)) else { return nil }
             return (deleted.count, deleted.reduce(0) { $0 + $1.bytes })
         })
         system.start()

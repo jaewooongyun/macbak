@@ -526,7 +526,7 @@ private struct SidebarValue: View {
         case .disk:
             // What the disk screen ticks to begin with: rows that passed every check and need no choice. Empty until a
             // scan has run (the disk screen, the menu bar or the loop); the sidebar never starts one.
-            let bytes = (cleanup.all + (storage.report?.candidates ?? [])).filter(\.isPreselected).reduce(Int64(0)) { $0 + $1.bytes }
+            let bytes = CleanupCandidate.merged(cleanup, storage).filter(\.isPreselected).reduce(Int64(0)) { $0 + $1.bytes }
             return bytes > 0 ? bytes.diskText : nil
         case .aiActivity:
             let running = ai.activity?.jobs.values.reduce(0) { $0 + $1.running } ?? 0

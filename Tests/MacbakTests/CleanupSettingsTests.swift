@@ -138,10 +138,15 @@ import Testing
         #expect(try #require(XcodeCacheScanner.scan(open).first).verdict.status == .protected)
     }
 
-    @Test func finishedJobFilesFollowTheirAge() {
-        let store = JobStore(root: "jobs")
-        #expect(AIStorageRules.jobScratchEvidence(state: "done", store: store, newestFileAge: 5 * 86_400) == nil)
-        #expect(AIStorageRules.jobScratchEvidence(state: "done", store: store, newestFileAge: 5 * 86_400, staleAfter: 3 * 86_400) != nil)
+    @Test func finishedJobFilesFollowTheirAge() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        try JobScratchTests.job(box, "five-days", age: 5)
+        try JobScratchTests.sessions(box)
+        var ages = CleanupAges()
+        #expect(JobScratchScanner.scan(ProjectDiscoveryTests.context(box.root, ages: ages)).isEmpty)
+        ages.aiJobScratch = 3
+        #expect(try #require(JobScratchScanner.scan(ProjectDiscoveryTests.context(box.root, ages: ages)).first).isSelectable)
     }
 
     @Test func theMenuHelpSaysTheAgesInUse() {

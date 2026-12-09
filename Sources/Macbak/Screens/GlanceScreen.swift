@@ -66,7 +66,7 @@ struct GlanceScreen: View {
     /// The disk screen's "지워도 되는 것" total, from the same rows its group head counts; nil before a scan or when none.
     private var readyBytes: Int64? {
         // Either scan alone counts: the AI storage scan runs apart from the disk's, as the sidebar's number reads both.
-        let bytes = (cleanup.all + (storage.report?.candidates ?? []))
+        let bytes = CleanupCandidate.merged(cleanup, storage)
             .filter { $0.verdict.status == .ready && !$0.targets.isEmpty }
             .reduce(Int64(0)) { $0 + $1.bytes }
         return bytes > 0 ? bytes : nil

@@ -449,14 +449,20 @@ struct CleanupBoard<Header: View>: View {
     private func compactRows(_ items: [CleanupCandidate], more: Int) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(items) { item in
-                // The list rows' columns: the checkbox's room, then the 28pt icon, so the icons line up with the rows above.
-                HStack(spacing: 14) {
-                    Color.clear.frame(width: 14, height: 1)
-                    Image(systemName: item.symbol).font(.title3).foregroundStyle(.secondary).frame(width: 28)
-                    Text(item.name).font(.callout.weight(.medium)).lineLimit(1)
-                    Text(item.verdict.reason).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
-                    Spacer(minLength: 8)
-                    Text((item.lowerBound ? "≥ " : "") + item.bytes.diskText).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 4) {
+                    // The list rows' columns: the checkbox's room, then the 28pt icon, so the icons line up with the rows above.
+                    HStack(spacing: 14) {
+                        Color.clear.frame(width: 14, height: 1)
+                        Image(systemName: item.symbol).font(.title3).foregroundStyle(.secondary).frame(width: 28)
+                        Text(item.name).font(.callout.weight(.medium)).lineLimit(1)
+                        Text(item.verdict.reason).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                        Spacer(minLength: 8)
+                        Text((item.lowerBound ? "≥ " : "") + item.bytes.diskText).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                    // A row kept here can still be cleaned by its own tool; the way to do it stays visible when folded.
+                    if let command = item.toolCommand {
+                        CommandChip(command: command).padding(.leading, 14 + 14 + 28 + 14)
+                    }
                 }
             }
             if more > 0 {
@@ -685,7 +691,6 @@ private struct RuleAsk: View {
 }
 
 struct CandidateRow: View {
-    @Environment(AppNavigation.self) private var navigation
     let item: CleanupCandidate
     @Binding var isOn: Bool
     let selectable: Bool
@@ -731,11 +736,6 @@ struct CandidateRow: View {
                     Text(item.verdict.reason).font(.callout).foregroundStyle(.secondary)
                 }
                 if let command = item.toolCommand { CommandChip(command: command) }
-                // The AI storage screen's summary of finished jobs: they are listed one by one, to pick from, on the disk.
-                if item.id.hasSuffix(".jobs-finished") {
-                    Button("디스크에서 고르기") { navigation.requested = .disk }
-                        .glassAction()
-                }
                 if let input = item.askInput { RuleAsk(item: item, input: input) }
             }
             Spacer(minLength: 16)

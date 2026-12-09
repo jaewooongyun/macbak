@@ -143,13 +143,4 @@ import Testing
         #expect(reads.names.contains("state.json") && reads.names.contains("5678.json") && !reads.names.contains { $0.hasSuffix(".key") })
         #expect(FileManager.default.fileExists(atPath: box.root.appending(path: ".claude/sessions/1234.abcd.key").path))
     }
-
-    @Test func theAIStorageRowStillOnlyShowsAndPointsToTheDiskScreen() throws {
-        let box = try Sandbox()
-        defer { box.remove() }
-        try Self.job(box, "done-old")
-        let report = AIStorageScanner.scan(running: [], openFiles: OpenFiles.parse(lsofOutput([])), home: box.root)
-        let row = try #require(report.candidates.first { $0.id.hasSuffix(".jobs-finished") })
-        #expect(row.targets.isEmpty && row.detail.contains("최근에 끝난"))
-    }
 }

@@ -13,10 +13,11 @@ struct DiskScreen: View {
     /// What the last emptying reported.
     @State private var trashResult: String?
 
+    private var candidates: [CleanupCandidate] { CleanupCandidate.merged(cleanup, storage) }
+
     var body: some View {
         CleanupBoard(
-            // The finished-jobs summary row belongs to the AI storage screen; here its jobs are listed one by one.
-            candidates: cleanup.all + (storage.report?.candidates ?? []).filter { !$0.id.hasSuffix(".jobs-finished") },
+            candidates: candidates,
             title: "정리 후보",
             scanning: !cleanup.scanning.isEmpty || storage.scanning,
             onFinished: refresh

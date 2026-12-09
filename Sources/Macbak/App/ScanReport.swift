@@ -37,7 +37,7 @@ enum ScanReport {
         }
 
         // The menu bar's immediate clean-up, from the disk areas and the AI tool caches together.
-        let rows = coordinator.all + (storage.report?.candidates ?? [])
+        let rows = CleanupCandidate.merged(coordinator, storage)
 
         // The disk summary and the five largest folders nothing could tell, as the dashboard would show them after a
         // click; nothing is approved, so no rule is saved.

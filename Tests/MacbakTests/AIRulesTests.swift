@@ -106,16 +106,6 @@ private func procargs(executable: String, _ arguments: [String]) -> ArraySlice<U
     }
 }
 
-@Test func jobScratchFollowsTheJobState() {
-    let store = AITool.claudeCode.jobs!
-    let day = 86_400.0
-    #expect(evaluate(AIStorageRules.jobScratchEvidence(state: "working", store: store, newestFileAge: 30 * day)!).status == .protected)
-    #expect(evaluate(AIStorageRules.jobScratchEvidence(state: "blocked", store: store, newestFileAge: 30 * day)!).status == .protected)
-    #expect(evaluate(AIStorageRules.jobScratchEvidence(state: "done", store: store, newestFileAge: 8 * day)!).status == .review)
-    #expect(AIStorageRules.jobScratchEvidence(state: "done", store: store, newestFileAge: 1 * day) == nil)
-    #expect(evaluate(AIStorageRules.jobScratchEvidence(state: nil, store: store, newestFileAge: 30 * day)!).status == .protected)
-}
-
 @Test func unknownRunningStateNeverCountsAsUnused() {
     #expect(AIStorageRules.inUse(nil, any: ["claude-app"]) == nil)
     #expect(evaluate(AIStorageRules.evidence(for: .cache, inUse: AIStorageRules.inUse(nil, any: ["claude-app"]))).status == .protected)
