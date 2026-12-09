@@ -158,7 +158,7 @@ extension MemoryPressure {
 
     var advice: String {
         switch self {
-        case .normal: "지금은 메모리 압력이 낮습니다."
+        case .normal: "지금은 메모리 압력이 보통이라 따로 할 일은 없습니다."
         case .warning: "압축과 스왑이 늘고 있습니다. 큰 앱을 닫으면 나아집니다."
         case .critical: "메모리가 부족합니다. 쓰지 않는 앱을 닫아 주세요."
         }

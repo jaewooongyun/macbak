@@ -10,11 +10,13 @@ enum SnapshotRunner {
         app.setActivationPolicy(.prohibited)
         try? FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
 
-        // A fast cadence fills the chart with real samples before the first render.
-        let system = SystemMonitor(interval: .milliseconds(200))
+        // A fast cadence fills the charts with real samples before the first render: a pressure sample on every poll,
+        // so the pressure graph spans 12 seconds instead of 30 minutes.
+        let system = SystemMonitor(interval: .milliseconds(200), pressureEvery: 1)
         system.start()
         spin(4)
         system.stop()  // freeze values so numbers are not caught mid-transition
+        print("pressure samples:", system.pressureHistory.count)
 
         // In-memory loop with two example runs; the user's real settings and history are not read or written.
         let loop = LoopScheduler(system: system, defaults: nil, cleans: true, scan: { (3, 1_850_000_000) })

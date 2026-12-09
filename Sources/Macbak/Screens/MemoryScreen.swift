@@ -27,14 +27,13 @@ struct MemoryScreen: View {
                     compositionCard(memory).riseIn(0)
                     LiquidGrid(minimumColumnWidth: 260, maximumColumns: 3) {
                         Card {
-                            CardHeader("사용량 변화", symbol: "chart.xyaxis.line") {
-                                Text(system.historySpanText).font(.callout).foregroundStyle(.secondary)
+                            CardHeader("메모리 압력", symbol: "chart.xyaxis.line", info: MemoryChart.info) {
+                                Text(system.pressureSpanText).font(.callout).foregroundStyle(.secondary)
                             }
                             MemoryChart().frame(minHeight: 200)
                         }
                         .riseIn(1)
                         .gridSpan(2)
-                        swapCard(memory).riseIn(3)
                         if Self.showsSimulators(environment, simulators) {
                             simulatorCard.riseIn(4).gridSpan(2)
                         }
@@ -129,10 +128,14 @@ struct MemoryScreen: View {
     /// The heavy-apps card's ⓘ: what its figures count, which is not what the glance screen counts.
     static func appsInfo(_ ownership: ProcessOwnership.State) -> String {
         if case .measured = ownership {
-            return "앱마다 보조 프로세스까지 더해 셉니다. 한눈에 화면은 앱의 주 프로세스만 세므로 값이 다를 수 있습니다."
+            return "앱마다 보조 프로세스까지 더해 셉니다. 한눈에 화면은 앱의 주 프로세스만 세므로 값이 다를 수 있습니다. " + systemNote
         }
-        return "앱마다 주 프로세스만 셉니다."
+        return "앱마다 주 프로세스만 셉니다. " + systemNote
     }
+
+    /// The list reads regular apps only, and macOS does not tell other apps what its own processes use.
+    private static let systemNote = "Dock에 보이는 앱만 세므로 WindowServer 같은 시스템 프로세스는 목록에 없습니다."
+
 
     /// The machine card is there only while a virtual machine or an emulator runs.
     static func showsMachines(_ machines: [DevMachine]) -> Bool { !machines.isEmpty }
@@ -403,6 +406,10 @@ struct MemoryScreen: View {
                     LegendRow(.tertiary, title: "기타", value: memory.other.memoryText)
                 }
             }
+            // Why it looks full: what was compressed from how much, and what went to disk.
+            if let why = memory.whyText {
+                Text(why).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             if let pressure = memory.pressure {
                 Text(pressure.advice).font(.callout).fixedSize(horizontal: false, vertical: true)
             }
@@ -413,7 +420,7 @@ struct MemoryScreen: View {
     static let compositionInfo = """
         앱 메모리: 실행 중인 앱이 쓰는 메모리
         고정 메모리: macOS가 늘 붙잡아 두는 메모리
-        압축됨: 자리를 아끼려고 압축해 둔 메모리
+        압축됨: 자리를 아끼려고 압축해 둔 메모리(압축한 뒤 크기)
         캐시된 파일: 필요하면 바로 비울 수 있는 메모리
         기타: 위 항목으로 나누지 못한 나머지
 
@@ -421,30 +428,6 @@ struct MemoryScreen: View {
 
         스왑은 메모리가 모자라 디스크로 내보낸 양입니다. 늘수록 앱이 느려질 수 있습니다.
         """
-
-    private func swapCard(_ memory: MemoryUsage) -> some View {
-        Card {
-            CardHeader("스왑", symbol: "arrow.left.arrow.right")
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(memory.swapText).font(Theme.numeral(28)).monospacedDigit()
-                if memory.swapTotal > 0 {
-                    Text("/ \(memory.swapTotal.memoryText)").font(.callout).foregroundStyle(.secondary)
-                }
-            }
-            if memory.swapTotal > 0 {
-                SegmentBar(segments: [
-                    BarSegment("used", Double(memory.swapUsed), .fillSecondary),
-                    BarSegment("free", Double(memory.swapTotal > memory.swapUsed ? memory.swapTotal - memory.swapUsed : 0), .fillQuaternary),
-                ], height: 10)
-            }
-            if memory.swapTotal == 0 {
-                Text("메모리가 충분해서 디스크로 내보낸 메모리가 없습니다.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
 }
 
 /// Unused apps with a checkbox each, the reason each looks unused, and its memory. Nothing starts ticked.
@@ -515,35 +498,43 @@ struct AppUsageList: View {
     }
 }
 
-/// Live used-memory history. Steps once per sample, like Activity Monitor: a smooth scroll every 2 s cost a fifth of a core.
+/// Memory pressure over the last half hour, a sample every 30 seconds. Pressure rather than use: macOS fills memory
+/// on purpose, so a used-memory line sits at the top; pressure says whether that costs anything.
+/// - Note: Time on the x axis, so a sleep or a stalled poll shows as a gap; the line changes twice a minute.
 struct MemoryChart: View {
     @Environment(SystemMonitor.self) private var system
-    @State private var selectedID: Int?
+    @State private var selectedDate: Date?
 
-    private static let gib = 1_073_741_824.0
+    static let info = "macOS가 메모리를 얼마나 빠듯하게 보는지를 30초마다 기록합니다. 사용량은 macOS가 일부러 채워 두어 늘 높게 보이므로, 메모리가 정말 모자란지는 압력으로 봅니다."
 
     var body: some View {
-        let history = system.history
-        let last = history.last?.id ?? 0
-        let ceiling = Double(system.memory?.physical ?? 1) / Self.gib
-        let tint = system.memory?.pressure?.tint ?? .blue
-        let selected = selectedID.flatMap { id in history.min { abs($0.id - id) < abs($1.id - id) } }
+        // Up to now, not to the newest sample: after a long sleep the old half hour is gone, not shown as recent.
+        let end = Date.now
+        let start = end.addingTimeInterval(-system.pressureSpan)
+        let samples = system.pressureHistory.filter { $0.date >= start }
+        let segments = Self.segments(samples, gap: system.pressureSpan / Double(SystemMonitor.historyCapacity) * 2)
+        let lengths = Dictionary(segments.map { ($0.segment, 1) }, uniquingKeysWith: +)
+        let selected = selectedDate.flatMap { date in
+            segments.map(\.sample).min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
+        }
 
         Chart {
-            ForEach(history) { sample in
-                AreaMark(x: .value("시점", sample.id), y: .value("사용 중", Double(sample.used) / Self.gib))
-                    .foregroundStyle(LinearGradient(colors: [tint.opacity(0.14), tint.opacity(0)], startPoint: .top, endPoint: .bottom))
-                    .interpolationMethod(.monotone)
-                LineMark(x: .value("시점", sample.id), y: .value("사용 중", Double(sample.used) / Self.gib))
-                    .foregroundStyle(tint)
+            ForEach(segments, id: \.sample.id) { point in
+                LineMark(x: .value("시각", point.sample.date), y: .value("압력", point.sample.share * 100), series: .value("구간", point.segment))
+                    .foregroundStyle(.blue)
                     .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round))
-                    .interpolationMethod(.monotone)
+                // The newest sample as a dot, and any sample a gap left alone, which has no line to draw.
+                if point.sample.id == samples.last?.id || lengths[point.segment] == 1 {
+                    PointMark(x: .value("시각", point.sample.date), y: .value("압력", point.sample.share * 100))
+                        .foregroundStyle(.blue)
+                        .symbolSize(30)
+                }
             }
             if let selected {
-                RuleMark(x: .value("시점", selected.id))
+                RuleMark(x: .value("시각", selected.date))
                     .foregroundStyle(.secondary)
                     .annotation(position: .top, overflowResolution: .init(x: .fit, y: .disabled)) {
-                        Text(selected.used.memoryText)
+                        Text(Self.label(selected))
                             .font(.callout.monospacedDigit())
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
@@ -551,20 +542,37 @@ struct MemoryChart: View {
                     }
             }
         }
-        // A fixed time window, so new samples enter from the right.
-        .chartXScale(domain: (last - SystemMonitor.historyCapacity + 1)...max(last, 1))
-        .chartYScale(domain: 0...ceiling)
+        // Fixed on both axes: the last half hour, 0 to 100%.
+        .chartXScale(domain: start...end)
+        .chartYScale(domain: 0...100)
         .chartXAxis(.hidden)
         .chartYAxis {
-            AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
+            AxisMarks(position: .leading, values: [0, 50, 100]) { value in
                 AxisGridLine()
                 AxisValueLabel {
-                    if let gb = value.as(Double.self) { Text("\(Int(gb)) GB").font(.callout) }
+                    if let percent = value.as(Double.self) { Text(percent.percentText).font(.callout) }
                 }
             }
         }
-        .chartXSelection(value: $selectedID)
-        .accessibilityLabel("메모리 사용량 변화")
-        .accessibilityValue(system.memory.map { "현재 \($0.used.memoryText)" } ?? "")
+        .chartXSelection(value: $selectedDate)
+        .overlay {
+            if samples.isEmpty { Text("재는 중").font(.callout).foregroundStyle(.secondary) }
+        }
+        .accessibilityLabel("메모리 압력 변화")
+        .accessibilityValue(samples.last.map(Self.label) ?? "재는 중")
+    }
+
+    /// Each sample with the stretch it belongs to; a pause longer than `gap` starts a new one, so the line breaks there.
+    nonisolated static func segments(_ samples: [PressureSample], gap: TimeInterval) -> [(sample: PressureSample, segment: Int)] {
+        var segment = 0
+        return samples.enumerated().map { index, sample in
+            if index > 0, sample.date.timeIntervalSince(samples[index - 1].date) > gap { segment += 1 }
+            return (sample, segment)
+        }
+    }
+
+    private static func label(_ sample: PressureSample) -> String {
+        [(sample.share * 100).percentText, sample.level?.shortTitle, sample.date.formatted(date: .omitted, time: .shortened)]
+            .compactMap(\.self).joined(separator: " · ")
     }
 }

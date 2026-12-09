@@ -28,6 +28,11 @@ struct MemoryUsage: Equatable {
     var app: UInt64
     var wired: UInt64
     var compressed: UInt64
+    /// What the compressed pages held before compression (`total_uncompressed_pages_in_compressor`).
+    /// - Note: Whether it counts pages swapped to disk differs by kernel. macOS 26's published source keeps them in it;
+    ///   on macOS 27 with 39.7 GB of swap it read 44.2 GB against a `swapped_count` of 77.0 GB (2026-12-09), so there
+    ///   subtracting that would hide 19 GB the compressor held in RAM. Earlier systems were not measured.
+    var compressedOriginal: UInt64 = 0
     var cached: UInt64
     var free: UInt64
     var swapUsed: UInt64
@@ -43,6 +48,31 @@ struct MemoryUsage: Equatable {
         return physical > accounted ? physical - accounted : 0
     }
     var usedFraction: Double { physical > 0 ? min(Double(used) / Double(physical), 1) : 0 }
+
+    /// Why memory looks full, in one sentence; nil when nothing is compressed or swapped out.
+    /// - Important: It says memory ran short only when apps and the system need more than the Mac has before
+    ///   compression; a Mac with room to spare still compresses pages it rarely touches.
+    var whyText: String? {
+        let swap = swapUsed > 0 ? " 스왑 \(swapUsed.memoryText)는 메모리가 모자랐을 때 디스크로 내보낸 것입니다." : ""
+        let demand = app + wired + compressedOriginal
+        if compressedOriginal > compressed, demand > physical {
+            return "앱과 시스템이 압축하기 전 기준으로 \(demand.memoryText)를 써서 이 Mac의 \(physical.memoryText)보다 많습니다. "
+                + "macOS가 그중 \(compressedOriginal.memoryText)를 \(compressed.memoryText)로 압축해 담았습니다." + swap
+        }
+        if compressedOriginal > compressed {
+            return "macOS가 자주 쓰지 않는 메모리 \(compressedOriginal.memoryText)를 \(compressed.memoryText)로 압축해 두었습니다." + swap
+        }
+        return swap.isEmpty ? nil : String(swap.dropFirst())
+    }
+}
+
+/// Memory pressure every half minute, for a graph long enough to show a trend.
+struct PressureSample: Identifiable, Equatable {
+    let id: Int
+    /// When it was read: a sleep or a stalled poll leaves a gap on the graph rather than squeezing it shut.
+    let date: Date
+    let share: Double
+    let level: MemoryPressure?
 }
 
 struct MemorySample: Identifiable, Equatable {
@@ -183,6 +213,7 @@ enum SystemReader {
             app: (anonymous > purgeable ? anonymous - purgeable : 0) * page,
             wired: UInt64(stats.wire_count) * page,
             compressed: UInt64(stats.compressor_page_count) * page,
+            compressedOriginal: UInt64(stats.total_uncompressed_pages_in_compressor) * page,
             cached: (UInt64(stats.external_page_count) + purgeable) * page,
             free: (UInt64(stats.free_count) + UInt64(stats.speculative_count)) * page,
             swapUsed: hasSwap ? swap.xsu_used : 0,
@@ -266,6 +297,9 @@ final class SystemMonitor {
     private(set) var disk: DiskUsage?
     private(set) var memory: MemoryUsage?
     private(set) var history: [MemorySample] = []
+    /// Memory pressure every `pressureEvery` polls, oldest first; `historyCapacity` samples at most. A poll with no
+    /// pressure reading adds nothing.
+    private(set) var pressureHistory: [PressureSample] = []
     /// The heaviest apps, for showing where memory goes.
     private(set) var apps: [AppMemory] = []
     /// Every regular app, for finding the ones not in use.
@@ -289,6 +323,8 @@ final class SystemMonitor {
     private(set) var vitals: [VitalSample] = []
     let cores = ProcessInfo.processInfo.activeProcessorCount
     let interval: Duration
+    /// Polls between pressure samples: 15 at the 2-second interval is one every 30 seconds, so the graph spans 30 minutes.
+    let pressureEvery: Int
     private let isWindowShown: @MainActor () -> Bool
 
     @ObservationIgnored private var task: Task<Void, Never>?
@@ -338,9 +374,10 @@ final class SystemMonitor {
 
     /// - Parameter isWindowShown: the app list feeds only the window, so it is not read while the window is off screen.
     /// - Parameter ages: the Settings ages, read on each refresh.
-    init(interval: Duration = .seconds(2), isWindowShown: @escaping @MainActor () -> Bool = { true }, processes: ProcessSources = ProcessSources(),
+    init(interval: Duration = .seconds(2), pressureEvery: Int = 15, isWindowShown: @escaping @MainActor () -> Bool = { true }, processes: ProcessSources = ProcessSources(),
          ages: @escaping @MainActor () -> CleanupAges = { CleanupAges() }) {
         self.interval = interval
+        self.pressureEvery = max(pressureEvery, 1)
         self.isWindowShown = isWindowShown
         processSources = processes
         self.ages = ages
@@ -352,6 +389,7 @@ final class SystemMonitor {
             MainActor.assumeIsolated { self?.lastActive[pid] = .now }
         }
         refreshAll()
+        samplePressure()
     }
 
     func start() {
@@ -423,15 +461,20 @@ final class SystemMonitor {
         }
     }
 
-    var historySpanText: String {
-        let seconds = Int((interval * Self.historyCapacity).components.seconds)
+    /// How long the pressure graph spans when full.
+    var pressureSpan: TimeInterval { Double((interval * pressureEvery * Self.historyCapacity).components.seconds) }
+
+    var pressureSpanText: String {
+        let seconds = Int(pressureSpan)
         return seconds >= 60 ? "최근 \(seconds / 60)분" : "최근 \(seconds)초"
     }
 
     private func poll() {
         tick += 1
-        sampleMemory()
+        let read = sampleMemory()
         sampleVitals()
+        // A failed read leaves the last memory reading in place; recording it again would look like a new measurement.
+        if read, tick % pressureEvery == 0 { samplePressure() }
         // The app list re-sorts on refresh; a slower cadence keeps rows from jumping around.
         if tick % 5 == 0, isWindowShown() { refreshApps() }
         if tick % 30 == 0 { refreshDisk() }
@@ -456,12 +499,21 @@ final class SystemMonitor {
         if vitals.count > Self.historyCapacity { vitals.removeFirst(vitals.count - Self.historyCapacity) }
     }
 
-    private func sampleMemory() {
-        guard let usage = SystemReader.memory() else { return }
+    private func samplePressure() {
+        guard let share = memory?.pressureShare else { return }
+        pressureHistory.append(PressureSample(id: (pressureHistory.last?.id ?? -1) + 1, date: .now, share: share, level: memory?.pressure))
+        if pressureHistory.count > Self.historyCapacity { pressureHistory.removeFirst(pressureHistory.count - Self.historyCapacity) }
+    }
+
+    /// - Returns: whether memory was read this time.
+    @discardableResult
+    private func sampleMemory() -> Bool {
+        guard let usage = SystemReader.memory() else { return false }
         memory = usage
         history.append(MemorySample(id: (history.last?.id ?? -1) + 1, used: usage.used))
         if history.count > Self.historyCapacity {
             history.removeFirst(history.count - Self.historyCapacity)
         }
+        return true
     }
 }
