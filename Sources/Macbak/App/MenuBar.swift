@@ -15,7 +15,7 @@ struct MenuBarLabel: View {
     }
 }
 
-/// The panel under the menu bar item: a small "한눈에" in rounded modules — the pulse, memory and disk, AI use and
+/// The panel under the menu bar item: a small "한눈에" in rounded modules — activity, memory and disk, AI use and
 /// quick clean-ups for memory, disk and AI caches — over the app's actions. It sits on the system's menu bar panel
 /// material (Liquid Glass on macOS 26).
 /// - Important: The panel window is created hidden at launch and only hidden again on close, so `onAppear` comes once.
@@ -64,7 +64,7 @@ struct MenuBarPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            PanelModule { pulse }
+            PanelModule { vitals }
             HStack(alignment: .top, spacing: 10) {
                 if let memory = system.memory { PanelModule { memoryModule(memory) } }
                 if let disk = system.disk { PanelModule { diskModule(disk) } }
@@ -113,19 +113,13 @@ struct MenuBarPanel: View {
 
     // MARK: Modules
 
-    private var pulse: some View {
-        let reading = system.vitals.isEmpty ? nil : PulseReading(loads: system.vitals.map(\.load))
+    private var vitals: some View {
         let pressure = system.memory?.pressure
         return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("맥박").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
-                Spacer(minLength: 8)
-                Text("\(reading.map { "\($0.bpm)" } ?? "–") BPM · \(reading?.mood.title ?? "재는 중")")
-                    .font(.callout).foregroundStyle(.secondary).monospacedDigit()
-            }
+            ModuleTitle("활동", symbol: "gauge.with.dots.needle.50percent")
             HStack(alignment: .center, spacing: 12) {
-                ConcentricVitalRings(vitals: system.vitals, pressure: pressure)
-                VitalReadouts(sample: system.vitals.last, pressure: pressure)
+                ConcentricVitalRings(sample: system.vitals, pressure: pressure)
+                VitalReadouts(sample: system.vitals, pressure: pressure)
             }
         }
     }

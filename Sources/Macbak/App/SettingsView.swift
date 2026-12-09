@@ -43,8 +43,8 @@ struct GeneralSettingsView: View {
             }
 
             Section {
-                Toggle(isOn: $settings.content.pulse) {
-                    Label("맥박 (CPU·GPU·메모리 부하)", systemImage: "heart")
+                Toggle(isOn: $settings.content.cpu) {
+                    Label("CPU (Mac 전체)", systemImage: "gauge.with.dots.needle.50percent")
                 }
                 Toggle(isOn: $settings.content.memory) {
                     Label("메모리 사용률", systemImage: "memorychip")
@@ -71,7 +71,7 @@ struct GeneralSettingsView: View {
                 Text("표시 방식")
             }
             .disabled(!settings.isShown
-                      || (!settings.content.pulse && !settings.content.memory && !settings.content.disk && !settings.content.ai))
+                      || (!settings.content.cpu && !settings.content.memory && !settings.content.disk && !settings.content.ai))
 
             Section("미리 보기") {
                 MenuBarPreview()

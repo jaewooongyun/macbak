@@ -5,9 +5,8 @@ import SwiftUI
 /// What the menu bar item shows. Every combination is valid:
 /// no metric selected shows the app symbol, and neither value nor graph shows each metric's symbol alone.
 struct MenuBarContent: Equatable {
-    /// The pulse as a ring filled by the averaged load of the busiest resource, with the BPM beside it when values are on.
-    /// Off by default so earlier settings stay as they were.
-    var pulse = false
+    /// The whole Mac's CPU as a ring, with the percent beside it when values are on. Off by default.
+    var cpu = false
     var memory = true
     var disk = false
     /// The fullest AI usage window of the accounts turned on in Settings. Off by default: reading it starts each tool's
@@ -40,7 +39,7 @@ final class MenuBarSettings {
         let base = MenuBarContent()
         isShown = flag(Keys.shown, true)
         content = MenuBarContent(
-            pulse: flag(Keys.pulse, base.pulse),
+            cpu: flag(Keys.cpu, base.cpu),
             memory: flag(Keys.memory, base.memory),
             disk: flag(Keys.disk, base.disk),
             ai: flag(Keys.ai, base.ai),
@@ -52,7 +51,7 @@ final class MenuBarSettings {
     private func save() {
         guard let defaults else { return }
         defaults.set(isShown, forKey: Keys.shown)
-        defaults.set(content.pulse, forKey: Keys.pulse)
+        defaults.set(content.cpu, forKey: Keys.cpu)
         defaults.set(content.memory, forKey: Keys.memory)
         defaults.set(content.disk, forKey: Keys.disk)
         defaults.set(content.ai, forKey: Keys.ai)
@@ -62,7 +61,8 @@ final class MenuBarSettings {
 
     private enum Keys {
         static let shown = "menuBar.shown"
-        static let pulse = "menuBar.pulse"
+        /// Named for the pulse this item showed before 0.9.0, so a Mac that had it on keeps the item.
+        static let cpu = "menuBar.pulse"
         static let memory = "menuBar.memory"
         static let disk = "menuBar.disk"
         static let ai = "menuBar.ai"
@@ -79,9 +79,8 @@ enum MenuBarGlyph {
     static let graphSamples = 30
 
     static func image(for content: MenuBarContent, system: SystemMonitor, usage: AIUsage) -> NSImage {
-        let pulse = system.vitals.isEmpty ? nil : PulseReading(loads: system.vitals.map(\.load))
         let headline = content.ai ? usage.headline : nil
-        let renderer = ImageRenderer(content: GlyphView(content: content, pulse: pulse,
+        let renderer = ImageRenderer(content: GlyphView(content: content, cpu: system.vitals?.cpu,
                                                         memory: system.memory, disk: system.disk, history: system.history,
                                                         usage: headline?.window, usageFaded: headline?.account.isStale ?? false))
         // The item shows on every display's menu bar, so render for the sharpest one.
@@ -94,9 +93,8 @@ enum MenuBarGlyph {
     static func accessibilityText(for content: MenuBarContent, system: SystemMonitor, usage: AIUsage) -> String {
         let memory = system.memory, disk = system.disk
         var parts: [String] = []
-        if content.pulse, !system.vitals.isEmpty {
-            let pulse = PulseReading(loads: system.vitals.map(\.load))
-            parts.append("맥박 \(pulse.bpm), \(pulse.mood.title)")
+        if content.cpu, let cpu = system.vitals?.cpu {
+            parts.append("CPU \((cpu * 100).percentText)")
         }
         if content.memory, let memory {
             let percent = memory.usedFraction.formatted(.percent.precision(.fractionLength(0)))
@@ -117,7 +115,8 @@ enum MenuBarGlyph {
 
     private struct GlyphView: View {
         let content: MenuBarContent
-        let pulse: PulseReading?
+        /// The whole Mac's CPU, 0...1; nil before two readings.
+        let cpu: Double?
         let memory: MemoryUsage?
         let disk: DiskUsage?
         let history: [MemorySample]
@@ -129,11 +128,11 @@ enum MenuBarGlyph {
 
         var body: some View {
             HStack(spacing: 8) {
-                if content.pulse { pulseSegment }
+                if content.cpu { cpuSegment }
                 if content.memory { memorySegment }
                 if content.disk { diskSegment }
                 if let usage { usageSegment(usage) }
-                if !content.pulse && !content.memory && !content.disk && usage == nil {
+                if !content.cpu && !content.memory && !content.disk && usage == nil {
                     Image(systemName: "waveform.path.ecg")
                 }
             }
@@ -143,13 +142,13 @@ enum MenuBarGlyph {
             .fixedSize()
         }
 
-        private var pulseSegment: some View {
+        private var cpuSegment: some View {
             // The ring is the item's icon, so it shows whatever the value and graph settings are.
             HStack(spacing: 3) {
-                LoadRing(load: pulse?.load)
+                LoadRing(load: cpu)
                 if content.value {
                     // Left-aligned: the ring stays next to the number; the room for a third digit trails.
-                    reserved("000", pulse.map { "\($0.bpm)" } ?? "–", alignment: .leading)
+                    reserved("00%", cpu.map { ($0 * 100).percentText } ?? "–", alignment: .leading)
                 }
             }
         }
@@ -254,7 +253,7 @@ enum MenuBarGlyph {
         }
     }
 
-    /// The pulse's load as a ring that fills clockwise from the top, over a faint track; the track alone before any sample.
+    /// The CPU share as a ring that fills clockwise from the top, over a faint track; the track alone before any sample.
     /// Both strokes are inset by half the line, so the ring stays inside the 16pt item.
     private struct LoadRing: View {
         let load: Double?

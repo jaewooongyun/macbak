@@ -80,8 +80,8 @@ struct MemorySample: Identifiable, Equatable {
     let used: UInt64
 }
 
-/// The three resources that make a Mac work hard, each 0...1 for one sample. The busiest one sets the pulse.
-struct VitalSample: Identifiable, Equatable {
+/// CPU, GPU and memory pressure for one sample, each 0...1.
+struct VitalSample: Equatable {
     enum Vital: CaseIterable {
         case cpu, gpu, memory
 
@@ -94,17 +94,14 @@ struct VitalSample: Identifiable, Equatable {
         }
     }
 
-    let id: Int
     /// Share of all cores busy since the previous sample.
     let cpu: Double
     /// The GPU's own utilization; nil when the driver reports none.
     let gpu: Double?
-    /// Memory pressure as a share (see `MemoryUsage.pressureShare`), shown as is.
+    /// Memory pressure as a share (see `MemoryUsage.pressureShare`).
     let memory: Double?
-    /// macOS's own pressure level, which sets how much `memory` counts toward the pulse.
-    var memoryLevel: MemoryPressure? = nil
 
-    /// The value shown on each meter.
+    /// The value shown on each ring.
     func value(of vital: Vital) -> Double? {
         switch vital {
         case .cpu: cpu
@@ -112,20 +109,6 @@ struct VitalSample: Identifiable, Equatable {
         case .memory: memory
         }
     }
-
-    /// How much each vital counts toward the pulse. Memory counts half while macOS calls its pressure normal — a Mac fills
-    /// its memory on purpose, and counting it fully kept an idle Mac "busy" — and at least 0.6 or 0.95 once it warns.
-    func contribution(of vital: Vital) -> Double? {
-        guard vital == .memory, let memory else { return value(of: vital) }
-        switch memoryLevel {
-        case .warning: return max(memory, 0.6)
-        case .critical: return max(memory, 0.95)
-        case .normal, nil: return memory * 0.5
-        }
-    }
-
-    var load: Double { Vital.allCases.compactMap(contribution(of:)).max() ?? 0 }
-    var leader: Vital { Vital.allCases.max { (contribution(of: $0) ?? -1) < (contribution(of: $1) ?? -1) } ?? .cpu }
 }
 
 /// Cumulative CPU ticks of all cores. The counters are 32-bit and wrap, so differences use wrapping subtraction.
@@ -319,8 +302,8 @@ final class SystemMonitor {
     var sessionIdleAge: TimeInterval { ages().seconds(.aiSessionIdle) }
     @ObservationIgnored private let ages: @MainActor () -> CleanupAges
     @ObservationIgnored private let processSources: ProcessSources
-    /// CPU, GPU and memory per sample, oldest first; empty until two CPU readings exist.
-    private(set) var vitals: [VitalSample] = []
+    /// The latest CPU, GPU and memory pressure; nil until two CPU readings exist.
+    private(set) var vitals: VitalSample?
     let cores = ProcessInfo.processInfo.activeProcessorCount
     let interval: Duration
     /// Polls between pressure samples: 15 at the 2-second interval is one every 30 seconds, so the graph spans 30 minutes.
@@ -494,9 +477,7 @@ final class SystemMonitor {
         guard let ticks = SystemReader.cpuTicks(), ticks != lastTicks else { return }
         defer { lastTicks = ticks }
         guard let earlier = lastTicks else { return }
-        vitals.append(VitalSample(id: (vitals.last?.id ?? -1) + 1, cpu: ticks.load(since: earlier),
-                                  gpu: SystemReader.gpuUtilization(), memory: memory?.pressureShare, memoryLevel: memory?.pressure))
-        if vitals.count > Self.historyCapacity { vitals.removeFirst(vitals.count - Self.historyCapacity) }
+        vitals = VitalSample(cpu: ticks.load(since: earlier), gpu: SystemReader.gpuUtilization(), memory: memory?.pressureShare)
     }
 
     private func samplePressure() {

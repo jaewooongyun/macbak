@@ -147,8 +147,6 @@ struct ContentView: View {
             .animation(reduceMotion ? nil : Theme.stateChange, value: selection)
             .navigationTitle((selection ?? .glance).title)
             .toolbar {
-                // The glance screen shows the pulse large right below; the pill would only repeat it.
-                if shown && (selection ?? .glance) != .glance { PulsePill { selection = .glance } }
                 Button { system.refreshAll() } label: {
                     Label("새로 고침", systemImage: "arrow.clockwise")
                 }
@@ -161,23 +159,6 @@ struct ContentView: View {
             takeRequest()
         }
         .onChange(of: navigation.requested) { takeRequest() }
-    }
-}
-
-/// The pulse in the toolbar, on every screen but the glance screen. Toolbar items sit on Liquid Glass on macOS 26 and later.
-private struct PulsePill: View {
-    @Environment(SystemMonitor.self) private var system
-    let action: () -> Void
-
-    var body: some View {
-        let reading = system.vitals.isEmpty ? nil : PulseReading(loads: system.vitals.map(\.load))
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: "heart.fill").foregroundStyle(.pink)
-                Text(reading.map { "\($0.bpm) · \($0.mood.title)" } ?? "맥박 재는 중").monospacedDigit()
-            }
-        }
-        .accessibilityLabel(reading.map { "맥박 \($0.bpm), \($0.mood.title)" } ?? "맥박 재는 중")
     }
 }
 

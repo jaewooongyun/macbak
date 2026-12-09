@@ -106,7 +106,7 @@ enum SnapshotRunner {
             failures += render(settings, size: .zero, look: look, to: outputDirectory.appendingPathComponent("settings-\(name).png"))
             // Everything on: the widest menu bar item, whose preview once overflowed the settings window.
             let everything = MenuBarSettings(defaults: nil)
-            everything.content = MenuBarContent(pulse: true, memory: true, disk: true, ai: true, value: true, graph: true)
+            everything.content = MenuBarContent(cpu: true, memory: true, disk: true, ai: true, value: true, graph: true)
             failures += render(SettingsView().environment(AppNavigation()).environment(system).environment(everything).environment(usage).environment(updater)
                 .environment(CleanupSettings(defaults: nil)).environment(cleanup), size: .zero, look: look,
                                to: outputDirectory.appendingPathComponent("settings-all-\(name).png"))
@@ -119,7 +119,7 @@ enum SnapshotRunner {
             failures += render(ConfirmCleanupSheet(items: CleanupCandidate.samples.filter(\.isSelectable), confirm: {}),
                                size: .zero, look: look, to: outputDirectory.appendingPathComponent("confirm-\(name).png"))
             failures += render(GlyphCatalog(system: system, usage: usage, limited: limited), size: .zero, look: look, to: outputDirectory.appendingPathComponent("glyphs-\(name).png"))
-            failures += render(PulseExamples(), size: .zero, look: look, to: outputDirectory.appendingPathComponent("pulse-examples-\(name).png"))
+            failures += render(VitalsExamples(), size: .zero, look: look, to: outputDirectory.appendingPathComponent("vitals-examples-\(name).png"))
         }
         exit(failures == 0 ? 0 : 1)
     }
@@ -141,12 +141,12 @@ enum SnapshotRunner {
         return 0
     }
 
-    /// The panel's pulse row with example samples at the edges, at the width the panel gives it: memory leading at 100%
+    /// The panel's activity row with example samples at the edges, at the width the panel gives it: everything at 100%
     /// under critical pressure, no GPU reading, and no sample yet.
-    private struct PulseExamples: View {
+    private struct VitalsExamples: View {
         private static let examples: [(String, VitalSample?, MemoryPressure?)] = [
-            ("메모리 선두 100%", VitalSample(id: 1, cpu: 0.99, gpu: 0.98, memory: 1, memoryLevel: .critical), .critical),
-            ("GPU 없음", VitalSample(id: 2, cpu: 0.12, gpu: nil, memory: 0.45, memoryLevel: .normal), .normal),
+            ("모두 100%", VitalSample(cpu: 1, gpu: 1, memory: 1), .critical),
+            ("GPU 없음", VitalSample(cpu: 0.12, gpu: nil, memory: 0.45), .normal),
             ("샘플 없음", nil, nil),
         ]
 
@@ -156,7 +156,7 @@ enum SnapshotRunner {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(title).font(.caption).foregroundStyle(.tertiary)
                         HStack(alignment: .center, spacing: 12) {
-                            ConcentricVitalRings(vitals: sample.map { [$0] } ?? [], pressure: pressure)
+                            ConcentricVitalRings(sample: sample, pressure: pressure)
                             VitalReadouts(sample: sample, pressure: pressure)
                         }
                         .frame(width: 288, alignment: .leading)
@@ -174,9 +174,9 @@ enum SnapshotRunner {
         let limited: AIUsage
 
         private static let cases: [(String, MenuBarContent)] = [
-            ("맥박 숫자", MenuBarContent(pulse: true, memory: false, disk: false, value: true, graph: false)),
-            ("맥박 아이콘만", MenuBarContent(pulse: true, memory: false, disk: false, value: false, graph: false)),
-            ("맥박+메모리 숫자", MenuBarContent(pulse: true, memory: true, disk: false, value: true, graph: false)),
+            ("CPU 숫자", MenuBarContent(cpu: true, memory: false, disk: false, value: true, graph: false)),
+            ("CPU 아이콘만", MenuBarContent(cpu: true, memory: false, disk: false, value: false, graph: false)),
+            ("CPU+메모리 숫자", MenuBarContent(cpu: true, memory: true, disk: false, value: true, graph: false)),
             ("메모리 숫자 (기본)", MenuBarContent(memory: true, disk: false, value: true, graph: false)),
             ("메모리 그래프", MenuBarContent(memory: true, disk: false, value: false, graph: true)),
             ("메모리 숫자+그래프", MenuBarContent(memory: true, disk: false, value: true, graph: true)),
