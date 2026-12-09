@@ -148,6 +148,8 @@ actor CleanupExecutor {
         var refusal: String?
         /// Deletes `simctl` goes on with after the run, which `BackgroundDeletion` waits for.
         var pending: [BackgroundDeletion.Pending] = []
+        /// Rows whose targets lie inside, or hold, another row's, among those this run was given.
+        var overlapping: Set<String> = []
 
         var deleted: [ItemResult] { items.filter(\.outcome.succeeded) }
         /// Measured change in free space; nil when either reading failed. Other activity on the Mac shifts it too.
@@ -198,6 +200,7 @@ actor CleanupExecutor {
         let deletesSimulators = candidates.contains { $0.targets.contains { if case .deleteSimulator = $0.action { true } else { false } } }
         traces = (deletesSimulators ? dependencies.deletingNames() : nil, [])
         let overlapping = Self.overlapping(candidates)
+        report.overlapping = overlapping
         let mounts = dependencies.mounts()
         let roots = dependencies.allowedRoots()
 
@@ -206,7 +209,7 @@ actor CleanupExecutor {
             let stopped = await stop?() ?? false
             let current: CleanupCandidate? = if !stopped, let latest { await latest(candidate.id) } else { nil }
             if stopped {
-                outcome = .skipped("중단해서 지우지 않았습니다")
+                outcome = .skipped(Self.stopRefusal)
             } else if let reason = await refusal(candidate, current: current, shallow: shallow, overlapping: overlapping,
                                                  roots: roots, mounts: mounts) {
                 outcome = .skipped(reason)
@@ -262,10 +265,10 @@ actor CleanupExecutor {
         if !candidate.isSelectable { return "정리할 수 있는 상태가 아닙니다" }
         if shallow, candidate.manualOnly || current?.manualOnly == true { return "직접 골라야만 지우는 항목입니다" }
         if shallow, !(current.map { $0.isShallow && $0.targets == candidate.targets } ?? false) { return "다시 검사해 보니 즉시 정리 대상이 아닙니다" }
-        if let current, !current.isSelectable { return "다시 검사한 결과 지금은 고를 수 없습니다" }
-        if candidate.scannedAt.map({ Date.now.timeIntervalSince($0) > dependencies.resultLifetime }) ?? true { return "검사한 지 오래돼 다시 검사해야 합니다" }
+        if let current, !current.isSelectable { return Self.unchoosableRefusal }
+        if candidate.scannedAt.map({ Date.now.timeIntervalSince($0) > dependencies.resultLifetime }) ?? true { return Self.staleRefusal }
         if agesChanged(candidate) { return Self.agesRefusal }
-        if overlapping.contains(candidate.id) { return "다른 항목과 경로가 겹칩니다" }
+        if overlapping.contains(candidate.id) { return Self.overlapRefusal }
         guard let open = openFiles() else { return "열린 파일을 확인하지 못했습니다" }
         if let refusal = await ownerRefusal(candidate, open: open) { return refusal }
         for target in candidate.targets {
@@ -435,7 +438,13 @@ actor CleanupExecutor {
                                                     borrowers: borrowers(of: target.path), reprove: candidate.reproved, home: dependencies.home)).refusal
     }
 
+    /// The row's scan is older than `resultLifetime`, or has no time. A screen's clean-up scans again and tries such rows
+    /// once more (`CleanupRunner.start`); the rule itself stays.
+    static let staleRefusal = "검사한 지 오래돼 다시 검사해야 합니다"
     static let agesRefusal = "정리 기준이 바뀌어 다시 검사해야 합니다"
+    static let overlapRefusal = "다른 항목과 경로가 겹칩니다"
+    static let stopRefusal = "중단해서 지우지 않았습니다"
+    static let unchoosableRefusal = "다시 검사한 결과 지금은 고를 수 없습니다"
     static let lenderRefusal = "다른 Xcode 캐시가 이 캐시의 패키지를 함께 씁니다"
 
     /// Live borrowers of a build cache; none asked for a folder that lends no package objects.

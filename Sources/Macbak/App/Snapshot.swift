@@ -116,7 +116,7 @@ enum SnapshotRunner {
             failures += render(RunPanel(run: going, wording: .cleanup, total: { Int64($0).diskText }, done: {}, stop: {}, width: 312, visibleSteps: 4),
                                size: .zero, look: look, to: outputDirectory.appendingPathComponent("runpanel-stop-\(name).png"))
             // The last look before deleting: every row ticked, the simulator's loss said again under its path.
-            failures += render(ConfirmCleanupSheet(items: CleanupCandidate.samples.filter(\.isSelectable), confirm: {}),
+            failures += render(ConfirmCleanupSheet(items: CleanupCandidate.samples.filter(\.isSelectable), confirm: { true }),
                                size: .zero, look: look, to: outputDirectory.appendingPathComponent("confirm-\(name).png"))
             failures += render(GlyphCatalog(system: system, usage: usage, limited: limited), size: .zero, look: look, to: outputDirectory.appendingPathComponent("glyphs-\(name).png"))
             failures += render(VitalsExamples(), size: .zero, look: look, to: outputDirectory.appendingPathComponent("vitals-examples-\(name).png"))

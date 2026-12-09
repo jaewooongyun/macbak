@@ -13,6 +13,45 @@ final class CleanupRunner {
     private(set) var isLoopRun = false
     /// The run is waiting for a scan in progress and has deleted nothing yet; the run panel says so.
     private(set) var isSettling = false
+    /// The clean-up a screen started, kept here rather than in the screen: leaving the screen while it runs loses neither
+    /// its panel nor its result. nil once its result is dismissed.
+    private(set) var screenRun: ScreenRun?
+    /// Finished clean-ups of other screens that a newer one replaced, kept until their own screen closes them.
+    private(set) var earlier: [Screen: ScreenRun] = [:]
+
+    /// A clean-up a screen started.
+    struct ScreenRun {
+        let token = UUID()
+        /// The screen that started it: the only one that shows its panel and result, and whose "완료" ends it.
+        let origin: Screen
+        let animated: Bool
+        var panel: RunProgress?
+        var report: CleanupExecutor.Report?
+        /// The gain while simulators and runtimes are still being deleted in the background, and once they are gone.
+        var settleText: String?
+        /// Rows deleted so far.
+        var deleted: Set<String> = []
+        /// Between its two passes: scanning again before trying the stale rows once more.
+        var isRescanning = false
+        var stopRequested = false
+        var isOver = false
+        /// "완료" was pressed after the last step ticked but before the report came back: the panel closes once it does.
+        var closeRequested = false
+        /// Its background deletes are still being waited for; a newer clean-up ends that wait.
+        var isWaiting = false
+
+        mutating func record(_ result: CleanupExecutor.ItemResult) {
+            if result.outcome.succeeded {
+                deleted.insert(result.id)
+                panel?.problems[result.id] = nil
+            } else if let reason = result.outcome.reason {
+                panel?.problems[result.id] = reason
+            }
+        }
+    }
+
+    /// A run goes, or a screen's clean-up is not over yet — it may be scanning again between its passes, deleting nothing.
+    var isBusy: Bool { isRunning || screenRun.map { !$0.isOver } ?? false }
     @ObservationIgnored private let executor: CleanupExecutor
     /// The row as the screens hold it now, by id; the executor asks it just before deleting each row.
     @ObservationIgnored private let latest: @MainActor (String) -> CleanupCandidate?
@@ -38,11 +77,21 @@ final class CleanupRunner {
 
     /// - Parameter shallow: the rows were not chosen one by one (the immediate clean-up, the loop), so each must still be
     ///   shallow, unchanged, just before it is deleted.
-    func run(_ items: [CleanupCandidate], shallow: Bool = false, byLoop: Bool = false,
+    /// - Parameter owner: the screen's clean-up this pass belongs to; any other run is refused until that one is over.
+    /// - Parameter confirmed: the rows as a person confirmed them, by id. Each row goes only if the lists still hold it
+    ///   judged the same way (`sameJudgement`) when its turn comes; otherwise the executor finds it no longer choosable.
+    func run(_ items: [CleanupCandidate], shallow: Bool = false, byLoop: Bool = false, owner: UUID? = nil,
+             confirmed: [String: CleanupCandidate]? = nil,
              progress: @escaping @MainActor @Sendable (CleanupExecutor.ItemResult) -> Void) async -> CleanupExecutor.Report {
         // Only the call that starts a run owns the flag; a second one must not clear it while the first still deletes.
-        guard !isRunning else { return CleanupExecutor.Report(refusal: "이미 정리하는 중입니다.") }
+        // A screen's clean-up scanning again between its passes holds the runner too: the menu or the loop deleting then
+        // would mix into it.
+        guard !isRunning, screenRun.map({ $0.isOver || $0.token == owner }) ?? true else {
+            return CleanupExecutor.Report(refusal: "이미 정리하는 중입니다.")
+        }
         isRunning = true
+        // Its screen's clean-up was stopped before this pass could start: every row is skipped as stopped.
+        if let owner, screenRun?.token == owner, screenRun?.stopRequested == true { isStopping = true }
         isLoopRun = byLoop
         waiting?.cancel()
         defer {
@@ -56,7 +105,18 @@ final class CleanupRunner {
         await settle()
         isSettling = false
         let latest = latest
-        let report = await executor.run(items, latest: { id in await latest(id) }, shallow: shallow,
+        let current: @MainActor (String) -> CleanupCandidate? = { id in
+            let now = latest(id)
+            guard let shown = confirmed?[id] else { return now }
+            // Gone from the lists, or judged otherwise since the confirmation: a row with nothing to delete stands for it.
+            guard let now, Self.sameJudgement(now, shown) else {
+                var withdrawn = shown
+                withdrawn.targets = []
+                return withdrawn
+            }
+            return now
+        }
+        let report = await executor.run(items, latest: { id in await current(id) }, shallow: shallow,
                                         stop: { [weak self] in await self?.isStopping ?? true }) { result in await progress(result) }
         forget(Set(report.deleted.map(\.id)))
         return report
@@ -66,6 +126,16 @@ final class CleanupRunner {
     /// panel's words as it grows; free space measured before that is only a part. Returns at once when there are none.
     func waitForBackground(_ report: CleanupExecutor.Report, update: @escaping @MainActor @Sendable (String) -> Void) async {
         guard !report.pending.isEmpty else { return }
+        await beginWaiting(report, update: update).value
+    }
+
+    /// Starts that wait and registers it in this same turn, so the next run cancels it.
+    /// - Parameter cancelled: told the words for a wait the next run cut short; nil says nothing, for a panel that may
+    ///   already be that run's.
+    /// - Parameter ended: told the last words instead of `update`, whether the wait settled or was cut short.
+    private func beginWaiting(_ report: CleanupExecutor.Report, update: @escaping @MainActor @Sendable (String) -> Void,
+                              cancelled: (@MainActor @Sendable (String) -> Void)? = nil,
+                              ended: (@MainActor @Sendable (String) -> Void)? = nil) -> Task<Void, Never> {
         let background = background, before = report.freeBefore
         update(BackgroundDeletion.text(.waiting, freeBefore: before, free: report.freeAfter))
         let task = Task {
@@ -73,16 +143,253 @@ final class CleanupRunner {
             let result = await background.wait(for: report.pending, free: report.freeAfter) { free in
                 await update(BackgroundDeletion.text(.waiting, freeBefore: before, free: free))
             }
-            // Only the next run cancels it, and that run's panel is no longer this one's to write.
-            if let result, result.state != .cancelled { update(BackgroundDeletion.text(result.state, freeBefore: before, free: result.free)) }
+            guard let result else { return }
+            let text = BackgroundDeletion.text(result.state, freeBefore: before, free: result.free)
+            if let ended { ended(text) } else if result.state == .cancelled { cancelled?(text) } else { update(text) }
         }
         waiting = task
-        await task.value
+        return task
     }
 
-    /// Stops the run going, whoever started it (a screen, the menu, the loop), after the row being deleted.
+    /// Stops the run going, whoever started it (a screen, the menu, the loop), after the row being deleted. A screen's
+    /// clean-up stopped between its passes ends at once, its stale rows left.
     func stop() {
         if isRunning { isStopping = true }
+        guard var run = screenRun, !run.isOver else { return }
+        run.stopRequested = true
+        screenRun = run
+        if run.isRescanning, let report = run.report {
+            finish(run.token, Self.merged(report, CleanupExecutor.Report(), left: Self.left(report, CleanupExecutor.stopRefusal)))
+            // Now, in this turn, not when the scan lands: a run starting next must find this wait to cancel.
+            startSettling(run.token)
+        }
+    }
+
+    /// Starts a clean-up a screen confirmed. Rows the executor refuses only because their scan is too old are scanned
+    /// again with `refresh` and tried once more, when the new scan still judges them as the confirmation showed them.
+    /// - Parameters:
+    ///   - items: the confirmed rows as the lists hold them now.
+    ///   - shown: the rows as the confirmation sheet showed them.
+    ///   - refresh: scans again what the stale rows (their ids) came from.
+    /// - Returns: the clean-up, to wait for; nil, starting nothing, while another run goes or another screen's clean-up
+    ///   is not over.
+    @discardableResult
+    func start(_ items: [CleanupCandidate], shown: [CleanupCandidate], origin: Screen, animated: Bool,
+               refresh: @escaping @MainActor ([String]) async -> Void) -> Task<Void, Never>? {
+        guard !isBusy else { return nil }
+        // Taken in this turn of the main actor, before anything else can start a run.
+        let run = ScreenRun(origin: origin, animated: animated, panel: RunProgress(steps: items.map(\.runStep)))
+        withAnimation(animated ? Theme.morph : nil) {
+            if var last = screenRun, last.origin != origin {
+                // The new run ends its wait for background deletes: say it was not seen through, not "still deleting".
+                if last.isWaiting, let report = last.report {
+                    last.settleText = BackgroundDeletion.text(.cancelled, freeBefore: report.freeBefore, free: report.freeAfter)
+                    last.panel?.outcome = last.settleText
+                    last.isWaiting = false
+                }
+                earlier[last.origin] = last
+            }
+            earlier[origin] = nil
+            screenRun = run
+        }
+        return Task { await drive(run.token, items, shown: shown, refresh: refresh) }
+    }
+
+    /// The latest clean-up started from `origin`, going or kept until that screen closes it.
+    func screenRun(for origin: Screen) -> ScreenRun? {
+        screenRun?.origin == origin ? screenRun : earlier[origin]
+    }
+
+    /// The panel's "완료" on `origin`'s screen: the panel closes and the result stays for the board's banner.
+    func closePanel(_ origin: Screen) {
+        guard let run = screenRun(for: origin) else { return }
+        guard run.isOver else {
+            if run.panel?.finished == true { update(run.token) { $0.closeRequested = true } }
+            return
+        }
+        withAnimation(run.animated ? Theme.morph : nil) {
+            if screenRun?.token == run.token { screenRun?.panel = nil } else { earlier[origin]?.panel = nil }
+        }
+    }
+
+    /// The result banner's "닫기" on `origin`'s screen.
+    func dismissResult(_ origin: Screen) {
+        guard let run = screenRun(for: origin), run.isOver else { return }
+        withAnimation(run.animated ? .smooth : nil) {
+            if screenRun?.token == run.token { screenRun = nil } else { earlier[origin] = nil }
+        }
+    }
+
+    private func drive(_ token: UUID, _ items: [CleanupCandidate], shown: [CleanupCandidate],
+                       refresh: @MainActor ([String]) async -> Void) async {
+        let stale = CleanupExecutor.Outcome.skipped(CleanupExecutor.staleRefusal)
+        let confirmed = Dictionary(shown.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let first = await run(items, owner: token, confirmed: confirmed) { [weak self] result in
+            self?.update(token) { run in
+                if result.outcome == stale {
+                    run.panel?.held.insert(result.id)
+                    run.panel?.problems[result.id] = "다시 검사한 뒤 다시 지웁니다"
+                } else {
+                    run.record(result)
+                }
+                run.panel?.done += 1
+            }
+        }
+        let held = first.items.filter { $0.outcome == stale }.map(\.id)
+        if first.refusal != nil || held.isEmpty { return await finishing(token, first) }
+        guard screenRun?.token == token, screenRun?.stopRequested == false else {
+            return await finishing(token, Self.merged(first, CleanupExecutor.Report(), left: Self.left(first, CleanupExecutor.stopRefusal)))
+        }
+        update(token) {
+            $0.report = first
+            $0.isRescanning = true
+        }
+        await refresh(held)
+        // A scan started elsewhere meanwhile lands first, so the rows are judged on it and the second pass, finding none
+        // in progress, deletes on that same judgement.
+        await settle()
+        // Stopped meanwhile: `stop()` has already ended it and waits for its background deletes.
+        guard let current = screenRun, current.token == token, !current.isOver else { return }
+        let (retry, left) = Self.retry(held, shown: shown, overlapping: first.overlapping, latest: latest)
+        // Rows left now are settled now, not once the rows tried again are done.
+        update(token) { run in
+            run.isRescanning = false
+            for (id, reason) in left {
+                run.panel?.held.remove(id)
+                run.panel?.problems[id] = reason
+            }
+        }
+        var second = CleanupExecutor.Report()
+        if !retry.isEmpty {
+            second = await run(retry, owner: token, confirmed: confirmed) { [weak self] result in
+                self?.update(token) {
+                    $0.panel?.held.remove(result.id)
+                    $0.record(result)
+                }
+            }
+        }
+        await finishing(token, Self.merged(first, second, left: left))
+    }
+
+    private func finishing(_ token: UUID, _ report: CleanupExecutor.Report) async {
+        finish(token, report)
+        await settling(token)
+    }
+
+    /// Ends the clean-up with its final report: rows held for a second try show how it went, and the panel can close.
+    private func finish(_ token: UUID, _ report: CleanupExecutor.Report) {
+        update(token) { run in
+            guard !run.isOver else { return }
+            if let refusal = report.refusal, let steps = run.panel?.steps {
+                run.panel?.problems = Dictionary(uniqueKeysWithValues: steps.map { ($0.id, refusal) })
+                run.panel?.done = steps.count
+            }
+            for item in report.items where run.panel?.held.contains(item.id) == true { run.record(item) }
+            run.panel?.held = []
+            run.panel?.outcome = report.refusal ?? report.gainText
+            run.report = report
+            run.isRescanning = false
+            run.isOver = true
+            if run.closeRequested { run.panel = nil }
+        }
+    }
+
+    /// Waits for the background deletes of the clean-up's final report, telling its panel and banner as they go.
+    private func settling(_ token: UUID) async {
+        await startSettling(token)?.value
+    }
+
+    /// Registers that wait in this turn and returns it; nil when there is nothing to wait for. A wait another run cuts
+    /// short says so on this clean-up's result, which no longer claims to be deleting.
+    @discardableResult
+    private func startSettling(_ token: UUID) -> Task<Void, Never>? {
+        guard let run = screenRun, run.token == token, let report = run.report, !report.pending.isEmpty else { return nil }
+        update(token) { $0.isWaiting = true }
+        let say: @MainActor @Sendable (String) -> Void = { [weak self] text in
+            self?.update(token) {
+                $0.settleText = text
+                $0.panel?.outcome = text
+            }
+        }
+        // The last words and the end of the wait in one change: a clean-up started between them would keep the result
+        // and overwrite words already final.
+        let wait = beginWaiting(report, update: say) { [weak self] text in
+            self?.update(token) {
+                $0.settleText = text
+                $0.panel?.outcome = text
+                $0.isWaiting = false
+            }
+        }
+        return Task { [weak self] in
+            await wait.value
+            self?.update(token) { $0.isWaiting = false }
+        }
+    }
+
+    /// Changes the clean-up `token` started, if it is still the latest one: a late update from an earlier one, as its
+    /// background deletes are measured, is dropped.
+    func update(_ token: UUID, _ change: (inout ScreenRun) -> Void) {
+        guard var run = screenRun, run.token == token else { return }
+        withAnimation(run.animated ? .snappy(duration: 0.25) : nil) {
+            change(&run)
+            screenRun = run
+        }
+    }
+
+    /// The stale rows to try again after scanning again: still listed, choosable, with the same targets, and judged on
+    /// the same grounds as the confirmation showed them; one the new scan no longer vouches for (`trusted`, as when a
+    /// document turned up inside) waits for a new confirmation. A row the first pass found overlapping another is left
+    /// too: tried alone, the executor would not see the other row, and deleting the outer folder would take both.
+    /// - Parameter overlapping: the first pass's own overlap set, so no path is resolved again on the main actor.
+    static func retry(_ held: [String], shown: [CleanupCandidate], overlapping: Set<String>,
+                      latest: @MainActor (String) -> CleanupCandidate?) -> (rows: [CleanupCandidate], left: [String: String]) {
+        let seen = Dictionary(shown.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var rows: [CleanupCandidate] = [], left: [String: String] = [:]
+        for id in held {
+            guard let before = seen[id], let now = latest(id), now.isSelectable, now.targets == before.targets else {
+                left[id] = CleanupExecutor.unchoosableRefusal
+                continue
+            }
+            if !Self.sameJudgement(now, before) {
+                left[id] = "다시 검사한 결과 판정이 바뀌어 다시 확인해야 합니다"
+            } else if overlapping.contains(id) {
+                left[id] = CleanupExecutor.overlapRefusal
+            } else {
+                rows.append(now)
+            }
+        }
+        return (rows, left)
+    }
+
+    /// The lists still offer `now` as `shown` was confirmed: choosable, the same targets, judged on the same grounds, and
+    /// guarded by the same folders, apps and tools — the executor checks the confirmed row's guards, so a workspace a
+    /// newer scan found again must not go unwatched.
+    static func sameJudgement(_ now: CleanupCandidate, _ shown: CleanupCandidate) -> Bool {
+        now.isSelectable && now.targets == shown.targets && now.evidence == shown.evidence && now.manualOnly == shown.manualOnly
+            && now.reproved == shown.reproved && now.trusted == shown.trusted
+            && Set(now.guards.watchPaths) == Set(shown.guards.watchPaths) && Set(now.guards.bundleIDs) == Set(shown.guards.bundleIDs)
+            && Set(now.guards.toolIDs) == Set(shown.guards.toolIDs)
+    }
+
+    /// The stale rows of `report`, each left with `reason`.
+    static func left(_ report: CleanupExecutor.Report, _ reason: String) -> [String: String] {
+        Dictionary(uniqueKeysWithValues: report.items.filter { $0.outcome == .skipped(CleanupExecutor.staleRefusal) }.map { ($0.id, reason) })
+    }
+
+    /// The two passes as one report: each row tried again, or left after the scan, has its second result; free space is
+    /// measured from before the first pass to after the second; background deletes are both passes'. A second pass
+    /// refused as a whole leaves every row it would have tried with that reason.
+    static func merged(_ first: CleanupExecutor.Report, _ second: CleanupExecutor.Report, left: [String: String]) -> CleanupExecutor.Report {
+        let again = Dictionary(second.items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var report = first
+        report.items = first.items.map { item in
+            if let result = again[item.id] { return result }
+            let reason = left[item.id] ?? (item.outcome == .skipped(CleanupExecutor.staleRefusal) ? second.refusal : nil)
+            return reason.map { CleanupExecutor.ItemResult(id: item.id, name: item.name, bytes: item.bytes, outcome: .skipped($0)) } ?? item
+        }
+        if !second.items.isEmpty { report.freeAfter = second.freeAfter }
+        report.pending += second.pending
+        return report
     }
 
     /// The shallow clean-up the loop runs: only rows a source vouches for, through the same checks as any run. Returns
@@ -106,6 +413,10 @@ struct CleanupBoard<Header: View>: View {
     let title: String
     /// A scan is running: while no row has arrived yet, the list's place shows that instead of standing empty.
     var scanning = false
+    /// The screen showing the board: a clean-up started here shows its panel and result only here.
+    let origin: Screen
+    /// Scans again what the rows with these ids came from, for a clean-up's second try at rows its scan was too old for.
+    let refresh: @MainActor ([String]) async -> Void
     /// Called after a run, so the owner can scan again and show what is left.
     var onFinished: () -> Void = {}
     let header: (_ selectedBytes: Int64) -> Header
@@ -119,12 +430,7 @@ struct CleanupBoard<Header: View>: View {
     @Environment(CleanupCoordinator.self) private var cleanup
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selected: Set<String>
-    @State private var cleaned: Set<String> = []
     @State private var pending: Pending?
-    @State private var run: RunProgress?
-    @State private var lastReport: CleanupExecutor.Report?
-    /// The gain while simulators and runtimes are still being deleted in the background, and once they are gone.
-    @State private var settleText: String?
     /// Long protected groups start folded: hundreds of rows nobody can tick would bury the ones that matter.
     @State private var unfolded: Set<CleanupStatus> = []
     /// The kinds opened inside each group ("<status>-<kind>"); every kind starts folded. Folding never changes the ticks.
@@ -137,11 +443,14 @@ struct CleanupBoard<Header: View>: View {
     /// The rows a kind lists before "N개 더 보기".
     private static var pageSize: Int { 10 }
 
-    init(candidates: [CleanupCandidate], title: String, scanning: Bool = false, onFinished: @escaping () -> Void = {},
+    init(candidates: [CleanupCandidate], title: String, origin: Screen, scanning: Bool = false,
+         refresh: @escaping @MainActor ([String]) async -> Void, onFinished: @escaping () -> Void = {},
          @ViewBuilder header: @escaping (_ selectedBytes: Int64) -> Header) {
         self.candidates = candidates
         self.title = title
+        self.origin = origin
         self.scanning = scanning
+        self.refresh = refresh
         self.onFinished = onFinished
         self.header = header
         _selected = State(initialValue: Self.preselected(candidates))
@@ -151,6 +460,12 @@ struct CleanupBoard<Header: View>: View {
         Set(candidates.filter(\.isPreselected).map(\.id))
     }
 
+    /// The clean-up started from this screen, which the runner keeps while the person is on other screens.
+    private var mine: CleanupRunner.ScreenRun? { runner.screenRun(for: origin) }
+    private var panel: RunProgress? { mine?.panel }
+    /// Rows deleted while the panel is open; once it closes they are gone from the lists, and a row scanned back under
+    /// the same id shows again.
+    private var cleaned: Set<String> { panel == nil ? [] : mine?.deleted ?? [] }
     private var remaining: [CleanupCandidate] { candidates.filter { !cleaned.contains($0.id) } }
     private var selectedItems: [CleanupCandidate] { remaining.filter { selected.contains($0.id) && $0.isSelectable } }
     private var selectedBytes: Int64 { selectedItems.reduce(0) { $0 + $1.bytes } }
@@ -160,8 +475,8 @@ struct CleanupBoard<Header: View>: View {
             VStack(alignment: .leading, spacing: 20) {
                 header(selectedBytes).riseIn(0)
                 intro.riseIn(1)
-                if let lastReport, run == nil {
-                    resultBanner(lastReport).transition(.move(edge: .top).combined(with: .opacity))
+                if let mine, let report = mine.report, mine.panel == nil {
+                    resultBanner(report, settleText: mine.settleText).transition(.move(edge: .top).combined(with: .opacity))
                 }
                 if remaining.isEmpty && scanning {
                     ProgressView("검사하는 중…")
@@ -195,13 +510,19 @@ struct CleanupBoard<Header: View>: View {
                 .padding(.bottom, 18)
         }
         .sheet(item: $pending) { pending in
-            ConfirmCleanupSheet(items: pending.items) { perform(CleanupCandidate.stillCurrent(pending.items, in: candidates)) }
+            ConfirmCleanupSheet(items: pending.items, busy: runner.isBusy) {
+                runner.start(CleanupCandidate.stillCurrent(pending.items, in: candidates), shown: pending.items, origin: origin,
+                             animated: !reduceMotion, refresh: refresh) != nil
+            }
         }
         // Rows came or went, as when the expanded scan adds its rows minutes after the usual ones.
         .onChange(of: candidates.map(\.id)) { before, _ in
-            guard run == nil else { return }
-            cleaned = []
+            guard panel == nil else { return }
             selected = Self.kept(selected, idsBefore: before, rows: candidates)
+        }
+        // A row deleted is no longer ticked.
+        .onChange(of: mine?.deleted ?? []) { _, deleted in
+            selected.subtract(deleted)
         }
         // The same rows with new verdicts, as when the on-device model has looked: the ids stay, the ticks follow.
         .onChange(of: Self.preselected(candidates)) { before, _ in
@@ -217,10 +538,13 @@ struct CleanupBoard<Header: View>: View {
         return selected.subtracting(preselectedBefore.subtracting(now)).union(now.subtracting(preselectedBefore)).intersection(selectable)
     }
 
-    /// The run panel's words: while the run waits for a scan in progress it says it will delete once that ends.
-    static func wording(settling: Bool) -> RunWording {
-        settling ? RunWording(running: "진행 중인 검사가 끝나면 지웁니다", finished: RunWording.cleanup.finished, note: RunWording.cleanup.note,
-                              symbol: RunWording.cleanup.symbol) : .cleanup
+    /// The run panel's words: while the run waits for a scan in progress it says it will delete once that ends, and
+    /// while it scans again for rows whose scan was too old, that it deletes them after.
+    static func wording(settling: Bool, rescanning: Bool = false) -> RunWording {
+        let cleanup = RunWording.cleanup
+        if rescanning { return RunWording(running: "다시 검사한 뒤 지웁니다", finished: cleanup.finished, note: cleanup.note, symbol: cleanup.symbol) }
+        return settling ? RunWording(running: "진행 중인 검사가 끝나면 지웁니다", finished: cleanup.finished, note: cleanup.note,
+                                     symbol: cleanup.symbol) : cleanup
     }
 
     /// The ticks after rows came or went: ticks on rows still listed stay as the person left them, a new row ticked to
@@ -251,7 +575,7 @@ struct CleanupBoard<Header: View>: View {
         status.isChoosable ? rows.filter { !$0.targets.isEmpty } : rows
     }
 
-    private func resultBanner(_ report: CleanupExecutor.Report) -> some View {
+    private func resultBanner(_ report: CleanupExecutor.Report, settleText: String?) -> some View {
         let deleted = report.deleted
         let skipped = report.items.count - deleted.count
         return HStack(spacing: 14) {
@@ -263,10 +587,11 @@ struct CleanupBoard<Header: View>: View {
                     .font(.headline)
                 if report.refusal == nil {
                     Text(settleText ?? report.gainText).font(.callout).foregroundStyle(.secondary)
+                    ReasonTally(reasons: report.items.filter { !$0.outcome.succeeded }.compactMap(\.outcome.reason))
                 }
             }
             Spacer()
-            Button("닫기") { withAnimation(reduceMotion ? nil : .smooth) { lastReport = nil } }
+            Button("닫기") { runner.dismissResult(origin) }
                 .glassAction()
         }
         .padding(16)
@@ -343,7 +668,7 @@ struct CleanupBoard<Header: View>: View {
     /// tick: one tick here must not queue a deletion whose row stayed folded.
     private func kindRow(_ status: CleanupStatus, _ kind: CleanupKind, _ items: [CleanupCandidate], open: Bool,
                          toggle: @escaping () -> Void) -> some View {
-        let choosable = run == nil ? items.filter(\.isPreselected) : []
+        let choosable = panel == nil ? items.filter(\.isPreselected) : []
         let manual = status == .ready ? items.filter { $0.manualOnly && $0.isSelectable }.count : 0
         return HStack(spacing: 14) {
             if choosable.isEmpty {
@@ -385,7 +710,7 @@ struct CleanupBoard<Header: View>: View {
         let inset: CGFloat = showsIcon ? 82 : 42
         return LazyVStack(spacing: 0) {
             ForEach(shown) { item in
-                CandidateRow(item: item, isOn: binding(for: item.id), selectable: item.isSelectable && run == nil,
+                CandidateRow(item: item, isOn: binding(for: item.id), selectable: item.isSelectable && panel == nil,
                              showsIcon: showsIcon, showsReason: showsReason)
                     .transition(.asymmetric(insertion: .opacity, removal: .move(edge: .trailing).combined(with: .opacity)))
                 if item.id != shown.last?.id || shown.count < items.count { Divider().padding(.leading, inset) }
@@ -482,13 +807,13 @@ struct CleanupBoard<Header: View>: View {
         let reviewCount = selectedItems.filter { $0.verdict.status == .review }.count
         return RunBar(
             actionTitle: "정리…",
-            canRun: !selectedItems.isEmpty && !runner.isRunning,
-            run: run,
-            wording: Self.wording(settling: runner.isSettling),
+            canRun: !selectedItems.isEmpty && !runner.isBusy,
+            run: panel,
+            wording: Self.wording(settling: runner.isSettling, rescanning: mine?.isRescanning == true),
             total: { Int64($0).diskText },
             start: { pending = Pending(items: selectedItems) },
             close: {
-                withAnimation(reduceMotion ? nil : Theme.morph) { run = nil }
+                runner.closePanel(origin)
                 onFinished()
             },
             stop: { runner.stop() },
@@ -508,45 +833,15 @@ struct CleanupBoard<Header: View>: View {
                         .font(.callout)
                         .transition(.opacity)
                 }
+                // Another screen's clean-up, the menu's or the loop's holds the runner: say why "정리…" is off.
+                if runner.isBusy && panel == nil {
+                    Divider().frame(height: 28)
+                    Text("다른 곳에서 정리하는 중입니다").font(.callout).foregroundStyle(.secondary)
+                }
             }
         }
         .animation(reduceMotion ? nil : .smooth, value: reviewCount > 0)
         .animation(reduceMotion ? nil : .smooth, value: selectedBytes)
-    }
-
-    /// Deletes for real. Each finished item ticks off and leaves the list; skipped ones stay with their reason.
-    private func perform(_ items: [CleanupCandidate]) {
-        withAnimation(reduceMotion ? nil : Theme.morph) {
-            lastReport = nil
-            settleText = nil
-            run = RunProgress(steps: items.map(\.runStep))
-        }
-        Task {
-            let report = await runner.run(items) { result in
-                withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
-                    if let reason = result.outcome.reason, !result.outcome.succeeded { run?.problems[result.id] = reason }
-                    if result.outcome.succeeded {
-                        cleaned.insert(result.id)
-                        selected.remove(result.id)
-                    }
-                    run?.done += 1
-                }
-            }
-            withAnimation(reduceMotion ? nil : .smooth) {
-                if let refusal = report.refusal {
-                    run?.problems = Dictionary(uniqueKeysWithValues: items.map { ($0.id, refusal) })
-                    run?.done = items.count
-                }
-                run?.outcome = report.refusal ?? report.gainText
-                lastReport = report
-            }
-            await runner.waitForBackground(report) { text in
-                withAnimation(reduceMotion ? nil : .smooth) {
-                    settleText = text
-                    run?.outcome = text
-                }
-            }
-        }
     }
 
     private func binding(for id: String) -> Binding<Bool> {
@@ -565,7 +860,10 @@ struct CleanupBoard<Header: View>: View {
 /// a destructive button that is not the default, so Return cannot delete by accident.
 struct ConfirmCleanupSheet: View {
     let items: [CleanupCandidate]
-    let confirm: () -> Void
+    /// Another clean-up (another screen's, the menu's or the loop's) started while this was open: nothing can start now.
+    var busy = false
+    /// Starts the clean-up; false when another one took the runner first, and the sheet stays to say so.
+    let confirm: () -> Bool
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -604,14 +902,15 @@ struct ConfirmCleanupSheet: View {
             }
             .frame(maxHeight: 280)
             HStack {
-                Text("합계 \(total.diskText) · 실제로 늘어나는 공간은 더 작을 수 있음").font(.callout).foregroundStyle(.secondary)
+                Text(busy ? "다른 곳에서 정리하는 중이라 지금은 지울 수 없습니다" : "합계 \(total.diskText) · 실제로 늘어나는 공간은 더 작을 수 있음")
+                    .font(.callout).foregroundStyle(.secondary)
                 Spacer()
                 Button("취소", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("\(items.count)개 지우기", role: .destructive) {
-                    dismiss()
-                    confirm()
+                    if confirm() { dismiss() }
                 }
+                .disabled(busy)
             }
         }
         .padding(24)

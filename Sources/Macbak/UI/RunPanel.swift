@@ -22,9 +22,21 @@ struct RunProgress {
     var problems: [String: String] = [:]
     /// What actually changed, shown once the run ends — for example the free space measured before and after.
     var outcome: String?
+    /// Steps passed once that the run will try again (after scanning again); the run is not over until they are settled.
+    var held: Set<String> = []
 
-    var finished: Bool { done >= steps.count }
-    var progress: Double { steps.isEmpty ? 1 : Double(done) / Double(steps.count) }
+    var finished: Bool { done >= steps.count && held.isEmpty }
+    /// Steps passed and settled: held ones are not, though `done` has moved past them.
+    var settled: Int { done - held.count }
+    var progress: Double { steps.isEmpty ? 1 : Double(settled) / Double(steps.count) }
+
+    /// Reasons with how many steps each held back, the most common first: what a list too long to show row by row
+    /// still says about the rows it hides.
+    static func tally(_ reasons: [String]) -> [(reason: String, count: Int)] {
+        var counts: [String: Int] = [:]
+        for reason in reasons { counts[reason, default: 0] += 1 }
+        return counts.map { (reason: $0.key, count: $0.value) }.sorted { $0.count != $1.count ? $0.count > $1.count : $0.reason < $1.reason }
+    }
     var amountSoFar: Double { steps.prefix(done).filter { problems[$0.id] == nil }.reduce(0) { $0 + $1.amount } }
 
     /// Moves `done` on with a beat between steps, for runs that change nothing and only show the steps.
@@ -141,7 +153,7 @@ struct RunPanel: View {
                         .font(Theme.numeral(30))
                         .monospacedDigit()
                         .contentTransition(.numericText(value: run.amountSoFar))
-                    Text(run.outcome ?? "\(run.done) / \(run.steps.count) · \(wording.note)")
+                    Text(run.outcome ?? "\(run.settled) / \(run.steps.count) · \(wording.note)")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -153,9 +165,12 @@ struct RunPanel: View {
                 }
                 if run.steps.count > visibleSteps {
                     let hidden = run.steps.dropFirst(visibleSteps)
-                    let problems = hidden.filter { run.problems[$0.id] != nil }.count
-                    Text("외 \(hidden.count)개" + (problems > 0 ? " · 건너뜀 \(problems)개" : "")).font(.callout).foregroundStyle(.secondary)
+                    // Rows waiting for their second try are not skipped yet.
+                    let problems = hidden.filter { !run.held.contains($0.id) }.compactMap { run.problems[$0.id] }
+                    Text("외 \(hidden.count)개" + (problems.isEmpty ? "" : " · 건너뜀 \(problems.count)개")).font(.callout).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    // The hidden rows' reasons, counted: a long run's skips are not only a number.
+                    ReasonTally(reasons: problems)
                 }
             }
             HStack {
@@ -181,6 +196,30 @@ struct RunPanel: View {
     private func state(of step: RunStep, at index: Int) -> StepRow.State {
         if let problem = run.problems[step.id] { return .problem(problem) }
         return index < run.done ? .done : index == run.done ? .current : .waiting
+    }
+}
+
+/// Reasons with their counts, most common first; past `limit` the rest share one line, so a run whose reasons name
+/// many files cannot push the panel's buttons out of a window that does not grow.
+struct ReasonTally: View {
+    let reasons: [String]
+    var limit = 3
+
+    var body: some View {
+        let tally = RunProgress.tally(reasons)
+        let rest = tally.dropFirst(limit)
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(tally.prefix(limit), id: \.reason) { entry in
+                Text("\(entry.reason) · \(entry.count)개").lineLimit(1).truncationMode(.middle)
+            }
+            if !rest.isEmpty {
+                Text("그 밖의 사유 \(rest.count)가지 · \(rest.reduce(0) { $0 + $1.count })개")
+            }
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

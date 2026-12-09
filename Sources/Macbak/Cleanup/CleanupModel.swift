@@ -43,7 +43,9 @@ struct FileStamp: Hashable, Sendable {
 }
 
 extension CleanupCandidate {
-    /// How long a scan result may be acted on. Past it, the rows are scanned again before anything is deleted.
+    /// How long a scan result may be acted on. Past it, the executor refuses the row; a clean-up started from a screen
+    /// then scans again and tries the row once more, if the new scan still judges it as the confirmation showed it
+    /// (`CleanupRunner.start`). The menu's and the loop's clean-ups do not try again.
     /// - Note: This bounds how old the "untouched for three days" judgement can be; it does not re-check it. A cache
     ///   used a few minutes after the scan is caught only through its open files.
     ///   ponytail: a ten-minute ceiling; re-walk each target's newest date at deletion if that window ever matters.

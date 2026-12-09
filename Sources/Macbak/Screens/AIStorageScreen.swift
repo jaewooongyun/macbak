@@ -11,7 +11,15 @@ struct AIStorageScreen: View {
             candidates: CleanupCandidate.merged(cleanup.all.filter(\.isJobScratch), storage.report?.candidates ?? [],
                                                 jobsRead: (cleanup.projectsScannedAt, storage.report?.scannedAt)),
             title: "정리 후보",
+            origin: .aiStorage,
             scanning: storage.scanning,
+            // A second try's scan: finished jobs' rows come from whichever scan read them later, so this one renews them.
+            refresh: { _ in
+                if storage.isStale {
+                    await monitor.wake()
+                    await storage.scan(using: monitor)
+                }
+            },
             onFinished: { Task { await storage.scan(using: monitor) } }
         ) { _ in
             summaryCard

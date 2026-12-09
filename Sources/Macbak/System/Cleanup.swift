@@ -6,7 +6,7 @@ enum CleanupStatus: CaseIterable, Sendable {
 
 /// What a scanner found out about one candidate.
 /// - Important: `nil` means "not checked" and always resolves to `.protected`.
-struct Evidence: Sendable {
+struct Evidence: Sendable, Equatable {
     var verified: Bool?
     var inUse: Bool?
     var regenerable: Bool?

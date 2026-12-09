@@ -19,7 +19,9 @@ struct DiskScreen: View {
         CleanupBoard(
             candidates: candidates,
             title: "정리 후보",
+            origin: .disk,
             scanning: !cleanup.scanning.isEmpty || storage.scanning,
+            refresh: rescan(for:),
             onFinished: refresh
         ) { selectedBytes in
             VStack(alignment: .leading, spacing: 20) {
@@ -172,6 +174,29 @@ struct DiskScreen: View {
 
     /// After a clean-up: the usual scan and the AI storage again. Deleted rows are already gone from every list, so the
     /// minutes-long walk runs again only once its result is old, or on "다시 검사".
+    /// Scans again for a clean-up's second try, in the loop's order, only what the rows to try came from and only when
+    /// that result is old (the expanded walk takes minutes): the disk scans, the on-device model when a row is one it
+    /// judges, then AI storage.
+    private func rescan(for ids: [String]) async {
+        let held = Set(ids)
+        // A finished job's files are listed by both scans under one id; the lists show the later read (`merged`).
+        let fromDisk = (cleanup.projectsScannedAt ?? .distantPast) >= (storage.report?.scannedAt ?? .distantPast)
+        func holds(_ areas: [CleanupCoordinator.Area]) -> Bool {
+            areas.contains { cleanup.rows(in: $0).contains { held.contains($0.id) && (fromDisk || !$0.isJobScratch) } }
+        }
+        if holds(CleanupCoordinator.Area.expanded), cleanup.isProjectsStale {
+            await cleanup.scanEverything()
+        } else if holds(CleanupCoordinator.Area.regular), cleanup.isStale {
+            await cleanup.scan()
+        }
+        // A row the model offers or vetoes is protected again by the new scan until the model answers once more.
+        if cleanup.all.contains(where: { held.contains($0.id) && $0.exploreInput != nil }) { await cleanup.explored() }
+        if storage.report?.candidates.contains(where: { held.contains($0.id) && (!fromDisk || !$0.isJobScratch) }) == true, storage.isStale {
+            await ai.wake()
+            await storage.scan(using: ai)
+        }
+    }
+
     private func refresh() {
         system.refreshAll()
         Task { await cleanup.scan() }

@@ -358,7 +358,7 @@ struct MenuBarPanel: View {
                         Text(items.isEmpty ? "지금 바로 지울 것 없음" : "지금 정리 · \(bytes.diskText)").frame(maxWidth: .infinity)
                     }
                     .prominentAction()
-                    .disabled(items.isEmpty || runner.isRunning || popupShown)
+                    .disabled(items.isEmpty || runner.isBusy || popupShown)
                 }
             }
             .controlSize(.large)
