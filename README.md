@@ -4,19 +4,21 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/glance-dark.png">
-  <img src="docs/screenshots/glance-light.png" alt="한눈에 화면. BPM으로 뛰는 심장과 CPU·GPU·메모리 압력 활동 링, 메모리·디스크·AI 카드, Claude와 GPT의 사용량 카드, 정기 정리 카드" width="880">
+  <img src="docs/screenshots/glance-light.png" alt="한눈에 화면. CPU·GPU·메모리 압력 활동 링, 두 칸으로 놓인 메모리·디스크 카드와 Claude·GPT 사용량 카드, AI 카드" width="880">
 </picture>
 
 내 Mac의 상태를 한눈에 보는 macOS 앱입니다. 디스크와 메모리, AI 도구 사용량을 실시간으로 보여 주고 쌓인 캐시 가운데 지워도 되는 것만 골라 정리합니다. 이름은 한국어 "맥박"을 영문으로 적은 것입니다.
 
 ## 할 수 있는 일
 
-- 맥박은 CPU, GPU, 메모리 압력 가운데 가장 바쁜 값을 박동수(BPM)로 바꾼 것입니다. 모두 쉬면 60, 하나라도 꽉 차면 120입니다.
+- 한눈에 맨 위에서 CPU, GPU, 메모리 압력을 링과 숫자로 봅니다. CPU는 모든 코어를 합친 비율이고, AI 도구마다의 CPU는 "코어 1.5개"처럼 코어 몇 개를 쓰는지로 적습니다.
+- 메모리 화면은 메모리가 늘 꽉 차 보이는 까닭을 압축 전 크기와 스왑으로 풀어 한 문장으로 알려 주고, 최근 30분의 메모리 압력을 그래프로 보여 줍니다.
 - 디스크 정리는 Xcode와 앱 캐시, 로그, 시뮬레이터, 프로젝트의 빌드 산출물과 `node_modules`, AI 도구 캐시를 검사해 "지워도 되는 것", "골라서 지울 것", "지우면 안 되는 것"으로 나눕니다.
 - 메모리 정리는 아무도 쓰지 않는 시뮬레이터를 끕니다. 안 쓰는 앱이나 주인 없는 개발 도구, 오래 쉬는 AI 세션은 골라서 끝냅니다.
 - iOS 말고도 Android, 웹·서버, Python, Rust, 컨테이너, 로컬 AI 같은 작업 환경을 알아보고 해당하는 항목만 보여 줍니다.
 - 규칙으로 판단하지 못한 폴더는 기기 AI(macOS 26 이상)에게 물어볼 수 있습니다. 정리 대상이 되려면 사람이 승인해야 합니다.
 - AI 활동 화면에서 Claude Code, GPT CLI, Gemini CLI 같은 도구의 세션과 CPU, 메모리, 저장 공간을 제조사별로 볼 수 있습니다.
+- AI 저장 공간 화면은 끝난 백그라운드 작업의 임시 파일을 작업마다 한 줄씩 보여 주고, 직접 골라야 지웁니다.
 - 설정에서 켜면 Claude와 GPT의 AI 사용량(5시간·주간 한도를 쓴 비율)을 메뉴 막대, 패널, 한눈에, AI 활동에 보여 줍니다.
 - 메뉴 막대에서 상태를 보고 다시 생기는 캐시를 버튼 하나로 지웁니다. 정기 정리를 켜면 정해진 시각마다 이 캐시를 지웁니다.
 - 메뉴 막대 항목이 보이는 동안 Dock의 '종료'나 ⌘Q는 창만 닫고 Macbak은 메뉴 막대에서 계속 돕니다. 완전히 끝내려면 패널의 '종료'를 누릅니다.
@@ -24,15 +26,6 @@
 정리는 휴지통을 거치지 않아 되돌릴 수 없습니다. 그래서 지우기 전에 함께 사라지는 데이터를 보여 주고 쓰는 중이거나 확인할 수 없는 것은 지우지 않습니다.
 
 ## 화면
-
-맥박 링은 값만큼 차고 BPM 박자로 뜁니다. 창이 보일 때만 움직이고 "동작 줄이기"를 켜면 멈춥니다.
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/pulse-dark.gif">
-    <img src="docs/screenshots/pulse-light.gif" alt="한눈에 화면의 맥박 카드. 세 활동 링에 빛 띠가 흐르고 심장과 링 끝점이 BPM 박자로 뛴다" width="720">
-  </picture>
-</p>
 
 왼쪽은 디스크 화면(정리 목록은 예시 데이터), 오른쪽은 메뉴 막대 패널입니다.
 
@@ -88,7 +81,7 @@ open dist/Macbak.app
 
 자세한 동작과 판정 규칙은 `docs/`에 있습니다.
 
-- [화면과 맥박](docs/screens.md)
+- [화면과 활동 링](docs/screens.md)
 - [정리](docs/cleanup.md)
 - [메뉴 막대](docs/menubar.md)
 - [AI 도구 추가하기](docs/ai-tools.md)
