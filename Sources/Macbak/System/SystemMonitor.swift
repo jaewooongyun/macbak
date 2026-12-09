@@ -446,7 +446,9 @@ final class SystemMonitor {
     }
 
     private func sampleVitals() {
-        guard let ticks = SystemReader.cpuTicks() else { return }
+        // The kernel refreshes these totals in steps of up to a second: a poll that comes before the next step would read 0%,
+        // so it keeps the last reading instead (only the snapshot's fast cadence gets here; every 2-second poll sees a step).
+        guard let ticks = SystemReader.cpuTicks(), ticks != lastTicks else { return }
         defer { lastTicks = ticks }
         guard let earlier = lastTicks else { return }
         vitals.append(VitalSample(id: (vitals.last?.id ?? -1) + 1, cpu: ticks.load(since: earlier),

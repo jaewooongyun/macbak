@@ -177,7 +177,7 @@ struct MenuBarPanel: View {
                             Circle().fill(usage.tool.vendor.tint).frame(width: 8, height: 8)
                             Text(usage.tool.name).lineLimit(1)
                             Spacer(minLength: 8)
-                            Text("CPU " + usage.cpu.percentText).foregroundStyle(.secondary)
+                            Text(usage.cpu.coreText).foregroundStyle(.secondary)
                             Text(usage.memory.memoryText).frame(width: 64, alignment: .trailing)
                         }
                         .font(.callout.monospacedDigit())
@@ -280,7 +280,7 @@ struct MenuBarPanel: View {
                             Circle().fill(usage.tool.vendor.tint).frame(width: 8, height: 8)
                             Text(usage.tool.name).lineLimit(1)
                             Spacer(minLength: 8)
-                            Text("CPU " + usage.cpu.percentText).foregroundStyle(.secondary)
+                            Text(usage.cpu.coreText).foregroundStyle(.secondary)
                             Text(usage.memory.memoryText).frame(width: 64, alignment: .trailing)
                         }
                         .font(.callout.monospacedDigit())

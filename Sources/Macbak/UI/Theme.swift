@@ -56,6 +56,8 @@ extension UInt64 {
 extension Double {
     /// "23%" for a value already in percent.
     var percentText: String { formatted(.number.precision(.fractionLength(0))) + "%" }
+    /// "코어 1.4개" for a process's CPU in percent of one core (100 = one core busy); whole cores drop the decimal.
+    var coreText: String { "코어 " + (self / 100).formatted(.number.precision(.fractionLength(0...1))) + "개" }
 }
 
 // MARK: - Meaning colors

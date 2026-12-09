@@ -50,7 +50,7 @@ struct AIActivityScreen: View {
             AdaptiveGrid(minimumColumnWidth: 130, maximumColumns: 4, spacing: 12) {
                 MetricView(value: "\(monitor.tools.count)개", caption: "실행 중인 도구")
                 MetricView(value: "\(monitor.totalSessions)개", caption: "세션")
-                MetricView(value: monitor.totalCPU.percentText, caption: "CPU")
+                MetricView(value: monitor.totalCPU.coreText, caption: "CPU")
                 MetricView(value: monitor.totalMemory.memoryText, caption: "메모리")
             }
             VendorCPUChart().frame(height: 140)
@@ -71,7 +71,7 @@ struct AIActivityScreen: View {
     static let nowInfo = """
         2초마다 갱신합니다.
 
-        CPU는 코어 1개를 다 쓰면 100%입니다.
+        AI 도구의 CPU는 코어 몇 개를 쉬지 않고 쓴 만큼인지로 셉니다. 이 Mac에는 코어가 \(ProcessInfo.processInfo.activeProcessorCount)개 있습니다.
 
         백그라운드 작업의 대기는 입력이나 사용량 한도를 기다리는 작업입니다.
 
@@ -89,10 +89,12 @@ struct AIActivityScreen: View {
                     .foregroundStyle(.secondary)
             } else {
                 let largest = Double(monitor.tools.map(\.memory).max() ?? 1)
+                // One scale for every row, at least one core, so rows compare and a light tool stays near the floor.
+                let cpuCeiling = max(100, monitor.history.flatMap(\.cpuByTool.values).max() ?? 0)
                 VStack(spacing: 12) {
                     ForEach(monitor.tools) { usage in
                         AIToolRow(usage: usage, largest: largest, cpuHistory: monitor.history.map { $0.cpuByTool[usage.tool.id] ?? 0 },
-                                  sampleID: monitor.history.last?.id ?? 0)
+                                  cpuCeiling: cpuCeiling, sampleID: monitor.history.last?.id ?? 0)
                     }
                 }
                 // Animate tools appearing, leaving or reordering; per-sample memory changes would keep rows moving.
@@ -288,6 +290,8 @@ struct AIToolRow: View {
     let usage: AIToolUsage
     let largest: Double
     let cpuHistory: [Double]
+    /// The top of the CPU line, shared by every row.
+    let cpuCeiling: Double
     let sampleID: Int
 
     var body: some View {
@@ -298,7 +302,7 @@ struct AIToolRow: View {
                 Text(detail).font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
             .frame(minWidth: 140, maxWidth: 220, alignment: .leading)
-            Sparkline(values: cpuHistory, sampleID: sampleID, capacity: AIMonitor.historyCapacity, tint: usage.tool.vendor.tint)
+            Sparkline(values: cpuHistory, sampleID: sampleID, ceiling: cpuCeiling, capacity: AIMonitor.historyCapacity, tint: usage.tool.vendor.tint)
                 .frame(width: 96, height: 24)
                 .help("최근 2분 CPU")
             MeterBar(fraction: Double(usage.memory) / max(largest, 1), tint: usage.tool.vendor.tint)
@@ -312,7 +316,7 @@ struct AIToolRow: View {
     private var detail: String {
         var parts = ["프로세스 \(usage.processes)개"]
         if usage.sessions > 0 { parts.append("세션 \(usage.sessions)개") }
-        parts.append("CPU " + usage.cpu.percentText)
+        parts.append(usage.cpu.coreText)
         return parts.joined(separator: " · ")
     }
 }
@@ -345,7 +349,7 @@ struct VendorCPUChart: View {
                 AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
                     AxisGridLine()
                     AxisValueLabel {
-                        if let cpu = value.as(Double.self) { Text(cpu.percentText).font(.callout) }
+                        if let cpu = value.as(Double.self) { Text(cpu.coreText).font(.callout) }
                     }
                 }
             }
@@ -360,6 +364,6 @@ struct VendorCPUChart: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("제조사별 AI CPU 사용량 변화")
-        .accessibilityValue("현재 \(monitor.totalCPU.percentText)")
+        .accessibilityValue("현재 \(monitor.totalCPU.coreText)")
     }
 }
