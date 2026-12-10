@@ -435,6 +435,8 @@ struct SpaceMapCard: View {
             } else {
                 overview(tiles)
             }
+            // Every tile of the level shown, whatever the panel holds: the way to tiles too small to click.
+            TileList(tiles: tiles, pick: activate)
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -460,7 +462,6 @@ struct SpaceMapCard: View {
             .buttonStyle(.plain)
             .font(.callout)
         }
-        TileList(tiles: tiles, pick: activate)
     }
 
     @ViewBuilder
@@ -535,7 +536,9 @@ final class MapRowsCache {
             hasher.combine(row.id)
             hasher.combine(row.bytes)
             hasher.combine(row.isSelectable)
-            hasher.combine(row.targets.count)
+            // The files a row would delete, not only how many targets: a scan can swap them for others of the same size.
+            hasher.combine(row.targets)
+            hasher.combine(row.reasonText)
         }
         let key = hasher.finalize()
         if key != self.key {

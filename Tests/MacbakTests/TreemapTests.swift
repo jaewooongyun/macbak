@@ -46,9 +46,20 @@ import Testing
     /// are different ones, their own sizes are.
     @Test func heldSizesKeepTheLayoutOnlyForTheSameTiles() {
         let tiles = [MapTile(id: "a", name: "a", value: 10, valueText: ""), MapTile(id: "b", name: "b", value: 12, valueText: "")]
-        #expect(TreemapView.layoutValues(tiles, held: nil) == [10, 12])
-        #expect(TreemapView.layoutValues(tiles, held: [(id: "b", value: 9), (id: "a", value: 11)]) == [11, 9])
-        #expect(TreemapView.layoutValues(tiles, held: [(id: "a", value: 11), (id: "c", value: 9)]) == [10, 12])
-        #expect(TreemapView.layoutValues(tiles, held: [(id: "a", value: 11)]) == [10, 12])
+        let own = Treemap.layout([10, 12], in: Self.bounds)
+        #expect(TreemapView.rects(tiles, held: nil, in: Self.bounds) == own)
+        let held = Treemap.layout([9, 11], in: Self.bounds)
+        #expect(TreemapView.rects(tiles, held: [(id: "b", value: 9), (id: "a", value: 11)], in: Self.bounds) == [held[1], held[0]])
+        #expect(TreemapView.rects(tiles, held: [(id: "a", value: 11), (id: "c", value: 9)], in: Self.bounds) == own)
+        #expect(TreemapView.rects(tiles, held: [(id: "a", value: 11)], in: Self.bounds) == own)
+    }
+
+    /// Tiles of equal size, listed the other way round by a new reading, stay where they were while held.
+    @Test func heldTiesKeepTheirPlaces() {
+        let now = [MapTile(id: "b", name: "b", value: 10, valueText: ""), MapTile(id: "a", name: "a", value: 10, valueText: "")]
+        let rects = TreemapView.rects(now, held: [(id: "a", value: 10), (id: "b", value: 10)], in: Self.bounds)
+        let first = Treemap.layout([10, 10], in: Self.bounds)
+        #expect(rects[1] == first[0])
+        #expect(rects[0] == first[1])
     }
 }

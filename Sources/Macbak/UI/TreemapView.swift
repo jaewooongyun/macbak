@@ -39,17 +39,23 @@ struct TreemapView: View {
     /// The space left between tiles, taken out of each laid-out rectangle so areas stay in proportion.
     static let gap: CGFloat = 2
 
-    /// The sizes to lay out: the held ones while they are for the same tiles, otherwise the tiles' own.
-    nonisolated static func layoutValues(_ tiles: [MapTile], held: [(id: String, value: Double)]?) -> [Double] {
-        guard let held, held.count == tiles.count else { return tiles.map(\.value) }
-        let kept = Dictionary(held.map { ($0.id, $0.value) }, uniquingKeysWith: { first, _ in first })
-        let values = tiles.compactMap { kept[$0.id] }
-        return values.count == tiles.count ? values : tiles.map(\.value)
+    /// Each tile's rectangle. While held sizes are for the same tiles they are laid out in the held order, so tiles of
+    /// equal size keep their places too; otherwise the tiles' own sizes are.
+    nonisolated static func rects(_ tiles: [MapTile], held: [(id: String, value: Double)]?, in bounds: CGRect) -> [CGRect] {
+        let index = Dictionary(tiles.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        guard let held, held.count == tiles.count, Set(held.map(\.id)).count == tiles.count,
+              held.allSatisfy({ index[$0.id] != nil }) else {
+            return Treemap.layout(tiles.map(\.value), in: bounds)
+        }
+        let laid = Treemap.layout(held.map(\.value), in: bounds)
+        var rects = [CGRect](repeating: .zero, count: tiles.count)
+        for (position, entry) in held.enumerated() { rects[index[entry.id]!] = laid[position] }
+        return rects
     }
 
     var body: some View {
         GeometryReader { geometry in
-            let rects = Treemap.layout(Self.layoutValues(tiles, held: held), in: CGRect(origin: .zero, size: geometry.size))
+            let rects = Self.rects(tiles, held: held, in: CGRect(origin: .zero, size: geometry.size))
                 .map { $0.insetBy(dx: Self.gap / 2, dy: Self.gap / 2) }
             // The tile under the pointer now, after any change of layout.
             let hovered = pointer.flatMap { point in rects.firstIndex { $0.contains(point) } }.map { tiles[$0].id }
@@ -86,6 +92,10 @@ struct TreemapView: View {
                     pointer = nil
                     held = nil
                 }
+            }
+            // Other tiles while the pointer stays, as on going into a folder: their places are taken now, not at its next move.
+            .onChange(of: Set(tiles.map(\.id))) {
+                if pointer != nil { held = tiles.map { ($0.id, $0.value) } }
             }
             .animation(reduceMotion ? nil : Theme.stateChange, value: tiles.map(\.id))
         }

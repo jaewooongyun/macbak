@@ -108,6 +108,32 @@ import Testing
         #expect(CleanupBoard<EmptyView>.changedSinceTicked([after], ticked: [:]).isEmpty, "a row ticked to begin with is the scan's own")
     }
 
+    /// A row shown before a scan changed its files, or one whose id two rows share, is refused rather than ticked unseen.
+    @Test func aRowIsTickedOnlyAsItWasShown() {
+        let shown = Self.row("media", "/h/dev/shots")
+        var now = shown
+        now.targets = [CleanupTarget(path: URL(fileURLWithPath: "/h/dev/shots"), root: URL(fileURLWithPath: "/h/dev/shots"), identity: nil,
+                                     action: .removeFiles([]))]
+        let stale = CleanupBoard<EmptyView>.chosen([shown], on: true, selected: [], current: [now])
+        #expect(stale.selected.isEmpty && stale.refused["media"] != nil)
+        #expect(CleanupBoard<EmptyView>.chosen([now], on: true, selected: [], current: [now]).selected == ["media"])
+        let twin = Self.row("media", "/h/Dev/shots")
+        let shared = CleanupBoard<EmptyView>.chosen([shown], on: true, selected: [], current: [shown, twin])
+        #expect(shared.selected.isEmpty && shared.refused["media"] != nil)
+    }
+
+    /// Two rows sharing an id are never ticked by themselves, and a row a person unticked stays unticked when its twin goes.
+    @Test func rowsSharingAnIdAreNotTicked() {
+        let one = Self.row("cache", "/h/Cache"), two = Self.row("cache", "/h/cache"), alone = Self.row("other", "/h/other")
+        #expect(CleanupBoard<EmptyView>.shared([one, two, alone]) == ["cache"])
+        let before = CleanupBoard<EmptyView>.preselected([one, alone])
+        let withTwin = CleanupBoard<EmptyView>.reselect(["other"], preselectedBefore: before, rows: [one, two, alone])
+        #expect(withTwin == ["other"])
+        let twinGone = CleanupBoard<EmptyView>.reselect(withTwin, preselectedBefore: CleanupBoard<EmptyView>.preselected([one, two, alone]), rows: [one, alone])
+        #expect(twinGone == ["other"], "the unticked row is not ticked again")
+        #expect(CleanupBoard<EmptyView>.kept(["cache", "other"], idsBefore: ["cache", "other"], rows: [one, two, alone]) == ["other"])
+    }
+
     // MARK: Memory
 
     @Test func programsAreLargestFirstAndTheRestFolded() {

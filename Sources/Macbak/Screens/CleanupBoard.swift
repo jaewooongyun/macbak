@@ -467,11 +467,18 @@ struct CleanupBoard<Header: View>: View {
         self.refresh = refresh
         self.onFinished = onFinished
         self.header = header
-        _selected = State(initialValue: Self.preselected(candidates))
+        _selected = State(initialValue: Self.preselected(candidates).subtracting(Self.shared(candidates)))
     }
 
-    static func preselected(_ candidates: [CleanupCandidate]) -> Set<String> {
+    nonisolated static func preselected(_ candidates: [CleanupCandidate]) -> Set<String> {
         Set(candidates.filter(\.isPreselected).map(\.id))
+    }
+
+    /// Ids two rows share (two paths differing only in case on a case-sensitive volume): a tick could not tell them
+    /// apart, so neither is ever ticked by itself. Taken off the ticks, not off `preselected`, so a row a person
+    /// unticked is not ticked again when the other row goes.
+    nonisolated static func shared(_ rows: [CleanupCandidate]) -> Set<String> {
+        Set(Dictionary(rows.map { ($0.id, 1) }, uniquingKeysWith: +).filter { $0.value > 1 }.keys)
     }
 
     /// The clean-up started from this screen, which the runner keeps while the person is on other screens.
@@ -481,7 +488,12 @@ struct CleanupBoard<Header: View>: View {
     /// the same id shows again.
     private var cleaned: Set<String> { panel == nil ? [] : mine?.deleted ?? [] }
     private var remaining: [CleanupCandidate] { candidates.filter { !cleaned.contains($0.id) } }
-    private var selectedItems: [CleanupCandidate] { remaining.filter { selected.contains($0.id) && $0.isSelectable } }
+    /// Never a row whose id another row shares, however it came to be ticked: a tick cannot tell the two apart.
+    private var selectedItems: [CleanupCandidate] {
+        let current = remaining
+        let shared = Self.shared(current)
+        return current.filter { selected.contains($0.id) && $0.isSelectable && !shared.contains($0.id) }
+    }
     private var selectedBytes: Int64 { selectedItems.reduce(0) { $0 + $1.bytes } }
 
     private var selection: BoardSelection {
@@ -496,11 +508,13 @@ struct CleanupBoard<Header: View>: View {
     private func choose(_ rows: [CleanupCandidate], _ on: Bool) -> [String: String] {
         guard panel == nil, !runner.isBusy else { return Dictionary(rows.map { ($0.id, "정리하는 중이라 바꿀 수 없습니다") }, uniquingKeysWith: { a, _ in a }) }
         let before = selected
-        let (next, refused) = Self.chosen(rows, on: on, selected: selected, current: remaining)
+        let current = remaining
+        let (next, refused) = Self.chosen(rows, on: on, selected: selected, current: current)
         withAnimation(reduceMotion ? nil : .smooth) { selected = next }
+        let byID = Dictionary(current.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         for row in rows {
             // Only a tick made now records what it would delete: an earlier tick keeps what the person saw then.
-            if on, !before.contains(row.id), next.contains(row.id), let now = remaining.first(where: { $0.id == row.id }) {
+            if on, !before.contains(row.id), next.contains(row.id), let now = byID[row.id] {
                 tickedTargets[row.id] = now.targets
             }
             if !on { tickedTargets[row.id] = nil }
@@ -508,18 +522,24 @@ struct CleanupBoard<Header: View>: View {
         return refused
     }
 
-    /// The ticks after a head asked to tick or untick `rows`, and why any was not ticked.
+    /// The ticks after a head asked to tick or untick `rows`, and why any was not ticked. A row is ticked only as it was
+    /// shown: one a later scan changed, or one whose id two rows share, is refused rather than ticked unseen.
     nonisolated static func chosen(_ rows: [CleanupCandidate], on: Bool, selected: Set<String>,
                        current: [CleanupCandidate]) -> (selected: Set<String>, refused: [String: String]) {
         guard on else { return (selected.subtracting(rows.map(\.id)), [:]) }
         let byID = Dictionary(current.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let count = Dictionary(current.map { ($0.id, 1) }, uniquingKeysWith: +)
         var next = selected, refused: [String: String] = [:]
+        // The ticked rows' paths, kept as rows are ticked rather than gathered again for each one.
+        var others = current.filter { next.contains($0.id) }.flatMap { $0.targets.map { ProjectDiscovery.key($0.path) } }
         for row in rows {
             if next.contains(row.id) { continue }
             guard let now = byID[row.id], now.isSelectable else { refused[row.id] = "지금은 고를 수 없습니다"; continue }
-            let others = current.filter { next.contains($0.id) && $0.id != now.id }.flatMap { $0.targets.map { ProjectDiscovery.key($0.path) } }
+            if count[row.id, default: 0] > 1 { refused[row.id] = "같은 이름의 다른 항목이 있어 고를 수 없습니다"; continue }
+            if now.targets != row.targets { refused[row.id] = "다시 검사해 바뀌었습니다. 바뀐 내용을 보고 다시 고르세요"; continue }
             if CleanupCoordinator.clashes(now, others) { refused[row.id] = "고른 다른 항목과 경로가 겹칩니다"; continue }
             next.insert(now.id)
+            others += now.targets.map { ProjectDiscovery.key($0.path) }
         }
         return (next, refused)
     }
@@ -594,10 +614,11 @@ struct CleanupBoard<Header: View>: View {
 
     /// The ticks after verdicts changed on the same rows: a row that has just become ready is ticked, a row that can no
     /// longer be chosen or that now waits for a hand pick is unticked, and a tick the person removed stays removed.
-    static func reselect(_ selected: Set<String>, preselectedBefore: Set<String>, rows: [CleanupCandidate]) -> Set<String> {
+    nonisolated static func reselect(_ selected: Set<String>, preselectedBefore: Set<String>, rows: [CleanupCandidate]) -> Set<String> {
         let selectable = Set(rows.filter(\.isSelectable).map(\.id))
         let now = preselected(rows)
         return selected.subtracting(preselectedBefore.subtracting(now)).union(now.subtracting(preselectedBefore)).intersection(selectable)
+            .subtracting(shared(rows))
     }
 
     /// The run panel's words: while the run waits for a scan in progress it says it will delete once that ends, and
@@ -611,9 +632,9 @@ struct CleanupBoard<Header: View>: View {
 
     /// The ticks after rows came or went: ticks on rows still listed stay as the person left them, a new row ticked to
     /// begin with is ticked, and a row that can no longer be chosen is unticked.
-    static func kept(_ selected: Set<String>, idsBefore: [String], rows: [CleanupCandidate]) -> Set<String> {
+    nonisolated static func kept(_ selected: Set<String>, idsBefore: [String], rows: [CleanupCandidate]) -> Set<String> {
         let selectable = Set(rows.filter(\.isSelectable).map(\.id))
-        return selected.union(preselected(rows).subtracting(idsBefore)).intersection(selectable)
+        return selected.union(preselected(rows).subtracting(idsBefore)).intersection(selectable).subtracting(shared(rows))
     }
 
     private var intro: some View {
