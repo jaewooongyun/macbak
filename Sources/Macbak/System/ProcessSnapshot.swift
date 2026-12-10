@@ -33,6 +33,18 @@ struct ProcessSnapshot: Sendable {
     /// For display only: every listed process read and none left out.
     var complete: Bool { unreadable.isEmpty && !truncated }
 
+    /// The names of this account's running processes, or nil when the list was cut short or one of them could not be
+    /// read: a program missing from the set must mean it is not running.
+    func names(uid: uid_t = getuid()) -> Set<String>? {
+        guard !truncated, hidden.isEmpty else { return nil }
+        var names = Set<String>()
+        for entry in entries.values where entry.uid == uid {
+            guard let name = entry.name, !name.isEmpty else { return nil }
+            names.insert(name)
+        }
+        return names
+    }
+
     /// Whether the process `isSame` recognises by its start has ended: its pid now lists another start, or it is missing
     /// from a list read to the end without being hidden (a zombie cannot be read, and has ended). An unreadable start
     /// proves nothing.

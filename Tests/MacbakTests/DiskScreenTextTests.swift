@@ -24,7 +24,7 @@ import Testing
     @Test func volumeInfoListsTheExcludedPlaces() {
         let disk = DiskUsage(name: "디스크", total: 100, available: 40, availableNow: 40)
         let info = DiskScreen.volumeInfo(disk, environment: nil, discovery: nil)
-        #expect(info.contains("검사하지 않은 곳: ~/Library(캐시는 기본 검사에서 봄), 휴지통, 데스크톱·문서·다운로드(접근 권한이 필요해 건너뜀)"))
+        #expect(info.contains("검사하지 않은 곳: ~/Library(캐시는 기본 검사에서 봄 · 앱 지원 폴더 안 git 작업 트리는 이 검사가 봄), 휴지통, 데스크톱·문서·다운로드(접근 권한이 필요해 건너뜀)"))
         #expect(!info.contains("macOS가 필요할 때 비웁니다"))
         #expect(!info.contains("지난 검사에서"))
         var found = ProjectDiscovery.Result(skipped: ProjectDiscovery.excluded.map(\.reason))

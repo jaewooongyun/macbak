@@ -78,6 +78,8 @@ actor CleanupExecutor {
         var home = FileManager.default.homeDirectoryForCurrentUser
         /// The judge of a granted folder: the scan row's, asked again before the delete and before a retry.
         var judgeGrant: ProjectOutputScanner.Judge = TargetGrant.evaluate
+        /// The names of the running processes, read again at the moment asked; nil when they cannot be read.
+        var runningProcessNames: @Sendable () -> Set<String>? = { nil }
 
         static func live() -> Dependencies {
             let home = FileManager.default.homeDirectoryForCurrentUser
@@ -105,7 +107,8 @@ actor CleanupExecutor {
                 deleteRuntime: { identifier in
                     Command.run("/usr/bin/xcrun", ["simctl", "runtime", "delete", identifier], timeout: .seconds(120))?.status == 0
                 },
-                deletingNames: { BackgroundDeletion.deletingNames() })
+                deletingNames: { BackgroundDeletion.deletingNames() },
+                runningProcessNames: { ProcessSnapshot.capture()?.names() })
         }
     }
 
@@ -241,6 +244,16 @@ actor CleanupExecutor {
         return nil
     }
 
+    /// A rule folder offered whole though it changed lately (its holders quit), walked for anything the shallow clean-up
+    /// stops at and for a person's own files (`CacheRules.isPersonalFile`): one put there lately keeps it.
+    static func liftRefusal(_ url: URL) -> String? {
+        let facts = TreeWalk.inspect(url, budget: .seconds(60), alarm: { CacheRules.isAlarmName($0, isFolder: $1) || CacheRules.isPersonalFile($0, isFolder: $1) },
+                                     notice: CacheRules.blocksShallow)
+        if let name = facts.alarm ?? facts.noticed { return "지우기 직전에 안에서 \(name) 파일이 보여 건너뜁니다" }
+        if !facts.isComplete { return "지우기 직전에 다시 훑지 못해 건너뜁니다" }
+        return nil
+    }
+
     /// What a run would do with these rows now, deleting nothing: per row the reason it would be skipped, or nil when it
     /// would go. Each row stands for its own latest verdict. For `--scan-report`: a row shown as shallow that a run would
     /// skip is a promise the menu cannot keep, and this shows it before anyone clicks.
@@ -296,8 +309,9 @@ actor CleanupExecutor {
                 if open.anyOpen(under: target.path.path(percentEncoded: false)) { return "지금 쓰는 파일이 있습니다" }
                 if let refusal = pathRefusal(target, candidate: candidate, roots: roots, mounts: mounts) { return refusal }
                 if shallow, let refusal = Self.deepRefusal(target.path) { return refusal }
+                if Self.lifted(candidate), let refusal = Self.liftRefusal(target.path) { return refusal }
                 // A borrower in this same row goes first (the scan orders it so); any other one keeps the cache.
-                let others = borrowers(of: target.path).filter { file in
+                let others = borrowers(of: target).filter { file in
                     !candidate.targets.contains { $0 != target && CheckoutAlternates.isInside(file, $0.path.path(percentEncoded: false)) }
                 }
                 if !others.isEmpty { return Self.lenderRefusal }
@@ -310,8 +324,15 @@ actor CleanupExecutor {
                 if open.anyOpen(under: device.dataPath) { return "지금 쓰는 파일이 있습니다" }
             case .deleteRuntime(let identifier):
                 if let refusal = SimulatorRuntimes.refusal(identifier, in: dependencies.runtimes()) { return refusal }
-            case .removeFiles:
-                break
+            case .removeFiles(let files):
+                // A folder of captures: judged again as a whole, and at least one listed file still the same and in place,
+                // as `clean` checks each, so what a dry run says is what a run does.
+                guard target.grant != nil else { break }
+                if let refusal = grantRefusal(target, candidate: candidate) { return refusal }
+                if open.anyOpen(under: target.path.path(percentEncoded: false)) { return "지금 쓰는 파일이 있습니다" }
+                if !files.contains(where: { fileRefusal($0, target: target, roots: roots, mounts: mounts) == nil }) {
+                    return "검사 때 본 파일이 모두 바뀌었거나 없어졌습니다"
+                }
             }
         }
         return nil
@@ -340,7 +361,7 @@ actor CleanupExecutor {
             // during the walk; AI tools too after a walk). The open files (a snapshot started under five seconds ago) and
             // the path guard come last, nothing slow between them and the deletion.
             if isFolder {
-                if shallow, let refusal = Self.deepRefusal(target.path) {
+                if let refusal = shallow ? Self.deepRefusal(target.path) : Self.lifted(candidate) ? Self.liftRefusal(target.path) : nil {
                     firstError = firstError ?? refusal
                     break
                 }
@@ -352,16 +373,25 @@ actor CleanupExecutor {
                 if let refusal = grantRefusal(target, candidate: candidate) { firstError = firstError ?? refusal; break }
                 // A borrower that still reads from it, this row's included if it is not gone yet; read before the open
                 // files, since it reads every build cache's alternates files.
-                if !borrowers(of: target.path).isEmpty { firstError = firstError ?? Self.lenderRefusal; break }
+                if !borrowers(of: target).isEmpty { firstError = firstError ?? Self.lenderRefusal; break }
                 guard let open = openFiles() else { firstError = firstError ?? "열린 파일을 확인하지 못했습니다"; break }
                 if open.anyOpen(under: target.path.path(percentEncoded: false)) { firstError = firstError ?? "지금 쓰는 파일이 있습니다"; break }
                 if Self.workspaceOpen(candidate, open) { firstError = firstError ?? "작업 공간에서 쓰는 파일이 있습니다"; break }
+                // The first target too: the row's up-front check may be a walk ago.
+                if let refusal = processRefusal(candidate) { firstError = firstError ?? refusal; break }
                 if let refusal = pathRefusal(target, candidate: candidate, roots: roots, mounts: mounts) {
                     firstError = firstError ?? refusal
                     break
                 }
                 // Settings changed during the slow checks (a grant's walk) leave the row judged by old ages.
                 if agesChanged(candidate) { firstError = firstError ?? Self.agesRefusal; break }
+            }
+            // A folder of captures: the slow re-judgement first, then the open files; each file is checked below.
+            if case .removeFiles = target.action, target.grant != nil {
+                if let refusal = grantRefusal(target, candidate: candidate) { firstError = firstError ?? refusal; break }
+                guard let open = openFiles() else { firstError = firstError ?? "열린 파일을 확인하지 못했습니다"; break }
+                if open.anyOpen(under: target.path.path(percentEncoded: false)) { firstError = firstError ?? "지금 쓰는 파일이 있습니다"; break }
+                if let refusal = processRefusal(candidate) { firstError = firstError ?? refusal; break }
             }
             switch target.action {
             case .removeItem:
@@ -370,9 +400,10 @@ actor CleanupExecutor {
                 let check = { () async -> Bool in
                     if self.agesChanged(candidate) { return false }
                     if shallow, Self.deepRefusal(target.path) != nil { return false }
+                    if Self.lifted(candidate), Self.liftRefusal(target.path) != nil { return false }
                     if self.ruleRefusal(target, candidate: candidate) != nil { return false }
                     if self.grantRefusal(target, candidate: candidate) != nil { return false }
-                    guard self.borrowers(of: target.path).isEmpty,
+                    guard self.borrowers(of: target).isEmpty,
                           let before = self.openFiles(fresh: true), await self.ownerRefusal(candidate, open: before) == nil,
                           let open = self.openFiles(), !open.anyOpen(under: target.path.path(percentEncoded: false)),
                           !Self.workspaceOpen(candidate, open) else { return false }
@@ -395,18 +426,14 @@ actor CleanupExecutor {
             case .removeFiles(let files):
                 for file in files {
                     let url = URL(fileURLWithPath: file.path)
-                    guard let current = openFiles(), !current.anyOpen(under: file.path),
-                          PathGuard.check(url, inside: target.root, identity: file.identity, allowedRoots: roots,
-                                          forbidden: dependencies.forbidden, mounts: mounts) == nil,
-                          (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate == file.modified
-                    else { continue }
+                    guard let current = openFiles() else { firstError = firstError ?? "열린 파일을 확인하지 못했습니다"; break }
+                    guard !current.anyOpen(under: file.path), fileRefusal(file, target: target, roots: roots, mounts: mounts) == nil else { continue }
                     let check = { () async -> Bool in
-                        guard !self.agesChanged(candidate), let before = self.openFiles(fresh: true),
-                              await self.ownerRefusal(candidate, open: before) == nil,
+                        // A granted folder is judged again as a whole first: it may have become a work tree meanwhile.
+                        guard !self.agesChanged(candidate), self.grantRefusal(target, candidate: candidate) == nil,
+                              let before = self.openFiles(fresh: true), await self.ownerRefusal(candidate, open: before) == nil,
                               let open = self.openFiles(), !open.anyOpen(under: file.path), !Self.workspaceOpen(candidate, open) else { return false }
-                        return PathGuard.check(url, inside: target.root, identity: file.identity, allowedRoots: roots,
-                                               forbidden: self.dependencies.forbidden, mounts: mounts) == nil
-                            && (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate == file.modified
+                        return self.fileRefusal(file, target: target, roots: roots, mounts: mounts) == nil
                     }
                     if let error = await remove(url, recheck: check) { firstError = firstError ?? error } else { removed += 1 }
                 }
@@ -433,8 +460,21 @@ actor CleanupExecutor {
             guard let running = dependencies.runningTools() else { return "AI 도구 실행 여부를 확인하지 못했습니다" }
             if candidate.guards.toolIDs.contains(where: running.contains) { return "AI 도구가 실행 중입니다" }
         }
+        return processRefusal(candidate)
+    }
+
+    /// A folder offered whole because the programs holding it had quit: one of them running again keeps it, and so does a
+    /// process list that cannot be read in full.
+    private func processRefusal(_ candidate: CleanupCandidate) -> String? {
+        guard !candidate.guards.processNames.isEmpty else { return nil }
+        guard let running = dependencies.runningProcessNames() else { return "실행 중인 프로그램을 확인하지 못했습니다" }
+        if let name = candidate.guards.processNames.first(where: running.contains) { return "\(name)이(가) 다시 켜져 있습니다" }
         return nil
     }
+
+    /// A rule folder offered whole though it changed lately (its holders quit): walked again before each target for a
+    /// document, key or disk image put there since, as the shallow clean-up is.
+    static func lifted(_ candidate: CleanupCandidate) -> Bool { !candidate.guards.processNames.isEmpty }
 
     /// The path guard right before a folder goes, the same at the row's up-front check, before the delete and before a
     /// retry: fast, so nothing slow sits between it and the deletion. A granted folder outside every allowed root gets
@@ -446,6 +486,19 @@ actor CleanupExecutor {
         }
         return PathGuard.checkExact(target.path, grant: grant.path, identity: target.identity, home: dependencies.home,
                                     forbidden: dependencies.forbidden, mounts: mounts).map(Self.describe)
+    }
+
+    /// Why one listed file may not go now: its path (inside an allowed root, or for a granted folder strictly inside that
+    /// folder from the home down), the same file, the same modification date. nil when it may.
+    private func fileRefusal(_ file: FileStamp, target: CleanupTarget, roots: [URL], mounts: [String]?) -> PathGuard.Refusal? {
+        let url = URL(fileURLWithPath: file.path)
+        let refusal = if let grant = target.grant {
+            PathGuard.checkInside(url, grant: grant.path, identity: file.identity, home: dependencies.home, forbidden: dependencies.forbidden, mounts: mounts)
+        } else {
+            PathGuard.check(url, inside: target.root, identity: file.identity, allowedRoots: roots, forbidden: dependencies.forbidden, mounts: mounts)
+        }
+        if let refusal { return refusal }
+        return (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate == file.modified ? nil : .identityChanged
     }
 
     /// A row a person's rule decided goes only while the folder neither sits in nor holds a git work tree, asked again
@@ -464,7 +517,7 @@ actor CleanupExecutor {
     private func grantRefusal(_ target: CleanupTarget, candidate: CleanupCandidate) -> String? {
         guard let grant = target.grant else { return nil }
         return dependencies.judgeGrant(grant, .init(now: .now, ages: dependencies.currentAges(), open: openFiles(),
-                                                    borrowers: borrowers(of: target.path), reprove: candidate.reproved, home: dependencies.home)).refusal
+                                                    borrowers: borrowers(of: target), reprove: candidate.reproved, home: dependencies.home)).refusal
     }
 
     /// The row's scan is older than `resultLifetime`, or has no time. A screen's clean-up scans again and tries such rows
@@ -477,7 +530,11 @@ actor CleanupExecutor {
     static let lenderRefusal = "다른 Xcode 캐시가 이 캐시의 패키지를 함께 씁니다"
 
     /// Live borrowers of a build cache; none asked for a folder that lends no package objects.
-    private func borrowers(of folder: URL) -> [String] {
+    /// A simulator build or a folder of captures never holds package objects, and is never looked into for them; every
+    /// other folder is, as it always was.
+    private func borrowers(of target: CleanupTarget) -> [String] {
+        if let kind = target.grant?.kind, kind == .appCopy || kind == .mediaFolder { return [] }
+        let folder = target.path
         guard FileManager.default.fileExists(atPath: folder.appending(path: "SourcePackages/repositories").path(percentEncoded: false)) else { return [] }
         return dependencies.liveBorrowers(PathGuard.realPath(folder) ?? folder.path(percentEncoded: false))
     }

@@ -47,13 +47,35 @@ enum ProjectDiscovery {
         /// Projects git could not list, and projects left unlisted because no time was left.
         var gitFailed = 0
         var gitUnattempted = 0
+        /// Simulator builds of apps (`SimulatorBuild`) outside every git work tree the walk saw.
+        var appCopies: [URL] = []
+        /// The topmost folders holding only screen captures and recordings (`MediaWalk.isMedia`, and Finder's `.DS_Store`),
+        /// outside every git work tree the walk saw. A folder holding anything else, or a folder the walk did not open, is
+        /// not one, nor is any folder above it.
+        var mediaFolders: [URL] = []
+        /// Of those, left out for a change within the Settings age, and reached by the deadline.
+        var leftoverRecent = 0
+        var leftoverLate = 0
+    }
+
+    /// One folder the walk reached, by number: what it saw directly inside, by names alone, for finding folders of captures,
+    /// and whether it sits in a git work tree. Its children are numbered after it.
+    private struct Node {
+        let url: URL
+        let parent: Int
+        var inTree: Bool
+        var media = 0
+        /// A file of another kind, a link, a package, or the folder itself skipped or unreadable.
+        var other = false
+        /// Folders pushed from it; fewer reached means some are unknown.
+        var pushed = 0
     }
 
     /// Top-level folders of the home never entered, with the report's words.
     static let excluded: [(names: [String], reason: String)] = [
-        (["Library"], "~/Library(캐시는 기본 검사에서 봄)"), ([".Trash"], "휴지통"),
+        (["Library"], "~/Library(캐시는 기본 검사에서 봄 · 앱 지원 폴더 안 git 작업 트리는 이 검사가 봄)"), ([".Trash"], "휴지통"),
         (["Desktop", "Documents", "Downloads"], "데스크톱·문서·다운로드(접근 권한이 필요해 건너뜀)"),
-        (["Pictures"], "사진"), (["Music"], "음악"), (["Movies"], "동영상"),
+        (["Pictures"], "사진"), (["Music"], "음악"), (["Movies"], "동영상"), (["Applications"], "~/Applications(설치한 앱)"),
     ]
 
     /// Folders whose insides are another tool's store, never a project: walking them costs much and finds nothing. A build
@@ -84,60 +106,178 @@ enum ProjectDiscovery {
         }
     }
 
+    /// The topmost folders whose whole subtree the walk opened and found holding captures only, at least one, outside git
+    /// work trees. Children are numbered after their parents, so one pass from the end settles each before its parent.
+    private static func mediaOnly(_ nodes: [Node]) -> [URL] {
+        // `allowed`: nothing but captures and `.DS_Store` below, empty folders included; `only`: and at least one capture.
+        var allowed = [Bool](repeating: false, count: nodes.count), only = allowed, media = nodes.map(\.media)
+        var reached = [Int](repeating: 0, count: nodes.count), kidsAllowed = [Bool](repeating: true, count: nodes.count)
+        for id in nodes.indices.reversed() {
+            let node = nodes[id]
+            allowed[id] = !node.other && reached[id] == node.pushed && kidsAllowed[id]
+            only[id] = allowed[id] && media[id] > 0
+            guard node.parent >= 0 else { continue }
+            media[node.parent] += media[id]
+            reached[node.parent] += 1
+            kidsAllowed[node.parent] = kidsAllowed[node.parent] && allowed[id]
+        }
+        return nodes.indices.filter { id in
+            only[id] && !nodes[id].inTree && (nodes[id].parent < 0 || !only[nodes[id].parent])
+        }.map { nodes[$0].url }
+    }
+
+    /// Git work trees an app keeps in its support folder, as a coding tool keeps one per task: found by folder names alone,
+    /// at most `depth` levels below `~/Library/Application Support` and `limit` folders in all, past no link, package, other
+    /// volume, security software, hidden folder or Apple's own and privacy-protected stores (`SpaceMap.isPrivateSupport`).
+    /// The walk skips `~/Library` otherwise, so the build outputs in them went unseen; it walks these like the home's projects.
+    static func supportWorkTrees(home: URL, depth: Int = 6, limit: Int = 20_000,
+                                 until deadline: ContinuousClock.Instant? = nil) -> (trees: [URL], cut: Bool) {
+        let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey, .isPackageKey, .volumeIdentifierKey]
+        let support = home.appending(path: "Library/Application Support")
+        // Not reached through a link: `~/Library` pointing at a person's folder would walk it.
+        guard SpaceMap.isUnlinked(support) else { return ([], false) }
+        let volume = (try? support.resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier as? NSObject
+        var queue: [(folder: URL, level: Int)] = [(support, 0)]
+        var next = 0
+        var found: [URL] = []
+        while next < queue.count {
+            if next >= limit || deadline.map({ ContinuousClock.now >= $0 }) == true { return (found, true) }
+            let (folder, level) = queue[next]
+            next += 1
+            guard let children = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys) else { continue }
+            if level > 0, children.contains(where: { $0.lastPathComponent == ".git" }) {
+                found.append(folder)
+                continue
+            }
+            guard level < depth else { continue }
+            for child in children {
+                let name = child.lastPathComponent
+                guard let values = try? child.resourceValues(forKeys: Set(keys)), values.isDirectory == true, values.isSymbolicLink != true,
+                      values.isPackage != true, let volume, (values.volumeIdentifier as? NSObject)?.isEqual(volume) == true,
+                      !name.hasPrefix("."), !opaque.contains(name), !CleanupRoots.isManagedSoftware(name),
+                      level > 0 || !SpaceMap.isPrivateSupport(name) else { continue }
+                queue.append((child, level + 1))
+            }
+        }
+        return (found, false)
+    }
+
+    /// Whether a folder sits in an app's support folder, as the work trees `supportWorkTrees` finds do.
+    static func isInSupport(_ url: URL, home: URL) -> Bool {
+        key(url).hasPrefix(key(home) + "/library/application support/")
+    }
+
+    /// The nearest folder above `folder`, below the home, that holds a `.git`: the work tree it sits in. The home's own
+    /// `.git` (a dotfiles repository) is not one, as for the person's rules.
+    static func workTreeRoot(of folder: URL, home: URL) -> URL? {
+        let top = key(home)
+        var place = folder.deletingLastPathComponent()
+        while key(place).hasPrefix(top + "/") {
+            if FileManager.default.fileExists(atPath: place.appending(path: ".git").path(percentEncoded: false)) { return place }
+            place = place.deletingLastPathComponent()
+        }
+        return nil
+    }
+
     static func walk(home: URL, budget: Budget = Budget(),
                      ignored: (URL, Duration) -> [String]? = { Git.ignoredFolders($0, timeout: $1) }) -> Result {
         let clock = ContinuousClock()
         let start = clock.now
         let deadline = start.advanced(by: budget.time)
         let walkEnd = budget.walkDeadline(start: start)
-        let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey, .isPackageKey, .volumeIdentifierKey]
+        let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey, .isPackageKey, .volumeIdentifierKey, .isRegularFileKey]
         let homeVolume = (try? home.resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier as? NSObject
         var result = Result(skipped: excluded.map(\.reason))
         var counts: [String: Int] = [:]
         let skipNames = Set(excluded.flatMap(\.names).map(PathKey.fold))
-        var stack: [URL] = []
+        var stack: [(url: URL, parent: Int)] = []
         var gitRoots: [URL] = []
-        // Folders only: files are never what it looks for. A link is counted and never followed.
-        func push(_ children: [URL]) {
-            for child in children {
-                let values = try? child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-                if values?.isSymbolicLink == true { counts["링크", default: 0] += 1 } else if values?.isDirectory == true { stack.append(child) }
-            }
+        var nodes: [Node] = []
+        // Hidden folders at the top of the home are tools' own stores (`~/.cache`, `~/.npm`), which the usual scan reads. A
+        // link is counted and never followed.
+        for child in (try? FileManager.default.contentsOfDirectory(at: home, includingPropertiesForKeys: keys)) ?? []
+        where !skipNames.contains(PathKey.fold(child.lastPathComponent)) && !child.lastPathComponent.hasPrefix(".") {
+            let values = try? child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            if values?.isSymbolicLink == true { counts["링크", default: 0] += 1 } else if values?.isDirectory == true { stack.append((child, -1)) }
         }
-        // Hidden folders at the top of the home are tools' own stores (`~/.cache`, `~/.npm`), which the usual scan reads.
-        push((try? FileManager.default.contentsOfDirectory(at: home, includingPropertiesForKeys: keys))?
-            .filter { !skipNames.contains(PathKey.fold($0.lastPathComponent)) && !$0.lastPathComponent.hasPrefix(".") } ?? [])
+        // Below everything else on the stack, so walked after the home's own folders.
+        let support = supportWorkTrees(home: home, until: walkEnd)
+        stack = support.trees.map { ($0, -1) } + stack
+        if support.cut {
+            result.partial = true
+            counts["다 보지 못한 앱 지원 폴더", default: 0] += 1
+        }
 
-        while let folder = stack.popLast() {
+        while let (folder, parent) = stack.popLast() {
             result.visited += 1
             if result.visited > budget.items || clock.now >= walkEnd {
                 result.partial = true
                 break
             }
+            let id = nodes.count
+            nodes.append(Node(url: folder, parent: parent, inTree: parent >= 0 && nodes[parent].inTree))
+            // Skipped or unreadable: not known to hold captures only.
+            nodes[id].other = true
             guard let values = try? folder.resourceValues(forKeys: Set(keys)) else { continue }
-            if values.isPackage == true { counts["앱 번들", default: 0] += 1; continue }
+            // Before anything inside is read: another volume, then security software by its own name (every folder above
+            // was checked when the walk reached it).
             if let homeVolume, (values.volumeIdentifier as? NSObject).map({ !$0.isEqual(homeVolume) }) ?? true {
                 counts["다른 볼륨", default: 0] += 1
                 continue
             }
-            // Its own name only: every folder above it was checked when the walk reached it.
             if CleanupRoots.isManagedSoftware(folder.lastPathComponent) { counts["보안 소프트웨어", default: 0] += 1; continue }
+            if values.isPackage == true {
+                // Nothing inside a work tree: its files may be a person's source, tracked or not.
+                if SimulatorBuild.isBuild(folder) {
+                    if !nodes[id].inTree { result.appCopies.append(folder) }
+                } else {
+                    counts["앱 번들", default: 0] += 1
+                }
+                continue
+            }
             if opaque.contains(folder.lastPathComponent) { continue }
             guard let children = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys) else {
                 counts["읽지 못한 폴더", default: 0] += 1
                 continue
             }
+            nodes[id].other = false
             let names = Set(children.map(\.lastPathComponent))
             // A worktree has a `.git` file, a clone a `.git` folder.
-            if names.contains(".git") { gitRoots.append(folder) }
+            if names.contains(".git") {
+                gitRoots.append(folder)
+                nodes[id].inTree = true
+            }
             if names.contains("node_modules"), names.contains("package.json") { result.nodeModules.append(folder.appending(path: "node_modules")) }
             if names.contains("info.plist"), names.contains("Build") || names.contains("SourcePackages"),
                XcodeCacheScanner.workspacePath(of: folder) != nil {
                 result.derivedData.append(folder)
+                nodes[id].other = true
                 continue
             }
-            push(children)
+            // Folders go on the stack, as the walk always did. Files are told apart by name for the captures, only while the
+            // folder may still hold captures only and sits in no work tree: everywhere else this costs nothing more.
+            if nodes[id].inTree { nodes[id].other = true }
+            for child in children {
+                let kind = try? child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                if kind?.isSymbolicLink == true {
+                    counts["링크", default: 0] += 1
+                    nodes[id].other = true
+                } else if kind?.isDirectory == true {
+                    stack.append((child, id))
+                    nodes[id].pushed += 1
+                    if !nodes[id].other, (try? child.resourceValues(forKeys: [.isPackageKey]))?.isPackage == true { nodes[id].other = true }
+                } else if !nodes[id].other {
+                    let name = child.lastPathComponent
+                    if name == ".DS_Store" { continue }
+                    if MediaWalk.isMedia(name), (try? child.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true {
+                        nodes[id].media += 1
+                    } else {
+                        nodes[id].other = true
+                    }
+                }
+            }
         }
+        result.mediaFolders = mediaOnly(nodes)
         // What git ignores in each project, while time is left; a project it cannot list offers nothing.
         for root in gitRoots {
             let left = deadline - clock.now
@@ -189,7 +329,8 @@ enum ProjectOutputScanner {
         found.compactMap { folder in
             let grant = TargetGrant(kind: .derivedData, path: folder)
             let inputs = TargetGrant.Inputs(now: context.now, ages: context.ages, open: context.openFiles,
-                                            borrowers: Array(lending.outside(folder, row: [folder])), reprove: false, deadline: context.deadline)
+                                            borrowers: Array(lending.outside(folder, row: [folder])), reprove: false, home: context.home,
+                                            deadline: context.deadline)
             var judged = judge(grant, inputs)
             var reproved = false
             if reprove, judged.facts.alarm != nil {
@@ -212,7 +353,8 @@ enum ProjectOutputScanner {
                 targets: [CleanupTarget(path: folder, root: folder.deletingLastPathComponent(), identity: FileIdentity.of(path),
                                         action: .removeItem, grant: grant)],
                 lastUsed: judged.facts.newest)
-            row.manualOnly = reproved || lending.memoryCorrupt
+            // One an app keeps in its support folder is the app's: a person picks it.
+            row.manualOnly = reproved || lending.memoryCorrupt || ProjectDiscovery.isInSupport(folder, home: context.home)
             row.reproved = reproved
             // The judge read open files under the workspace's folder too; the executor asks it again from a fresh snapshot.
             if let workspace { row.guards.watchPaths = [workspace.deletingLastPathComponent()] }

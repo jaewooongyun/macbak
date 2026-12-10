@@ -53,8 +53,10 @@ enum SnapshotRunner {
         let off = AIUsage.fixture(claude: [], codex: [])
 
         // Fixture candidates: rendering must never scan or touch the real clean-up targets.
-        let cleanup = CleanupCoordinator(fixture: [.xcode: CleanupCandidate.samples, .general: CleanupCandidate.generalSamples],
-                                         explorer: CacheExplorer(fixture: .exploring(done: 2, total: 4, current: ".cache/codex-runtimes")))
+        let cleanup = CleanupCoordinator(fixture: [.xcode: CleanupCandidate.samples, .general: CleanupCandidate.generalSamples,
+                                                   .leftovers: CleanupCandidate.leftoverSamples],
+                                         explorer: CacheExplorer(fixture: .exploring(done: 2, total: 4, current: ".cache/codex-runtimes")),
+                                         spaceMap: .sample)
 
         let looks: [(String, NSAppearance.Name)] = [("light", .aqua), ("dark", .darkAqua)]
         // Default size plus the window's minimum and a wide window, to check how layouts respond to width.

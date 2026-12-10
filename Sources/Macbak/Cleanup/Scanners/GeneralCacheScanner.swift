@@ -127,6 +127,19 @@ enum GeneralCacheScanner {
                                 inUse: ScanSupport.isOpen(context, [item.url]), regenerable: true)
         // The user's rule (Settings, three days by default): anything changed within it is being worked on.
         if let idle = facts.idle(at: context.now), idle < context.ages.seconds(.general) { evidence.recentlyUsed = true }
+        let id = "general." + PathKey.fold(item.relative)
+        // A folder a person handed over as a cache, whose every program seen holding it this session has quit: its recent
+        // changes were theirs, so the folder goes whole. Only when the walk read everything and saw no document, key or
+        // disk image (a person's file put there lately keeps the recency); a program running again keeps it
+        // (`guards.processNames`), and an unnamed holder (`OpenFiles.unnamed`) never lifts it.
+        var quit: [String] = []
+        if item.ruleSourced, evidence.recentlyUsed, evidence.inUse == false, facts.isComplete, facts.noticed == nil, facts.alarm == nil,
+           let names = context.heldBefore[id], !names.isEmpty, !names.contains(OpenFiles.unnamed),
+           let running = context.runningNames, !names.contains(where: running.contains),
+           CleanupExecutor.liftRefusal(item.url) == nil {
+            evidence.recentlyUsed = false
+            quit = names
+        }
         switch tier {
         case .precheck: break
         case .offer:
@@ -153,16 +166,21 @@ enum GeneralCacheScanner {
         // Shown, never judged by: the mark names a format, not who wrote it, and uv puts it on installed tools too.
         if isFolder, CacheTag.isTagged(item.url) { detail.append("도구가 캐시로 표시함") }
         if let command { detail.append("터미널에서 `\(command)`로 정리하세요") }
+        if !quit.isEmpty { detail.append(quit.joined(separator: "·") + "을(를) 끈 뒤라 통째로 고를 수 있음") }
 
         var row = CleanupCandidate(
-            id: "general." + PathKey.fold(item.relative), name: (item.relative as NSString).lastPathComponent,
+            id: id, name: (item.relative as NSString).lastPathComponent,
             detail: detail.joined(separator: " · "), symbol: symbol(for: item), bytes: facts.bytes, evidence: evidence,
             lowerBound: !facts.isComplete, targets: targets, lastUsed: facts.newest,
             guards: CleanupGuards(watchPaths: [item.url]))
         row.toolCommand = command ?? tip?.command ?? (item.rules.devRow?.command.isEmpty == false ? item.rules.devRow?.command : nil)
         row.trusted = (CacheRules.rebuildsLocally(item.rules, path: item.relative) || isAppCache(item)) && facts.noticed == nil
         row.manualOnly = isHandPicked(item.relative)
-        row.holders = ScanSupport.holders(context, [item.url])
+        row.holders = ScanSupport.holders(context, [item.url], limit: item.ruleSourced ? nil : 3)
+        row.holderPIDs = item.ruleSourced ? ScanSupport.holderPIDs(context, [item.url]) : []
+        row.holderStarts = Dictionary(uniqueKeysWithValues: row.holderPIDs.compactMap { pid in context.processStarts[pid].map { (pid, $0) } })
+        row.guards.processNames = quit
+        row.place = item.url
         if isAppCache(item) { row.kind = .appCaches }
         // A rule hands a whole folder over: never vouched for, never ticked, never in a run nobody chose; the executor asks
         // about git work trees again before each target.

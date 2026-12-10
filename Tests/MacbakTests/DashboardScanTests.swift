@@ -156,7 +156,7 @@ import Testing
         try await P.until { walk.held > 0 && r.coordinator.scannedAt != nil && r.coordinator.candidates[.jobs] != nil }
         try await P.until { r.coordinator.candidates[.runtimes] != nil }
         #expect(r.coordinator.candidates[.runtimes]?.map(\.id) == ["runtime.a"] && r.coordinator.candidates[.jobs]?.map(\.id) == ["jobs.a"])
-        #expect(r.coordinator.scanning == [.projects])
+        #expect(r.coordinator.scanning == [.projects, .leftovers], "the leftovers come from the same walk")
         walk.open()
         await scanning.value
     }

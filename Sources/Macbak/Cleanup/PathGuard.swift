@@ -127,6 +127,20 @@ enum PathGuard {
         return below(homePath, homeParts.count, targetParts, identity: identity, forbidden: forbidden, mounts: mounts)
     }
 
+    /// For one file the scan listed inside a granted folder (a folder of captures): strictly below that folder, inside the
+    /// home, with no link from the home down to it, nothing forbidden or of security software on the way, no volume
+    /// mounted there, and the same file as when listed.
+    static func checkInside(_ file: URL, grant: URL, identity: FileIdentity?, home: URL, forbidden: [URL], mounts: [String]?) -> Refusal? {
+        let fileParts = components(file.path(percentEncoded: false)), grantParts = components(grant.path(percentEncoded: false))
+        guard fileParts.count > grantParts.count, zip(grantParts, fileParts).allSatisfy(==) else { return .notGranted }
+        guard let homePath = realPath(home) else { return .unreadable(home.lastPathComponent) }
+        guard isTrusted(home, resolvedTo: homePath) else { return .rootIsLinked }
+        let homeParts = components(homePath)
+        guard !fileParts.contains(where: { $0 == "." || $0 == ".." }), grantParts.count > homeParts.count,
+              zip(homeParts, fileParts).allSatisfy(==) else { return .notInsideRoot }
+        return below(homePath, homeParts.count, fileParts, identity: identity, forbidden: forbidden, mounts: mounts)
+    }
+
     /// The checks both share, from a trusted base folder down to the target.
     private static func below(_ basePath: String, _ baseCount: Int, _ targetParts: [String], identity: FileIdentity?, forbidden: [URL],
                               mounts: [String]?) -> Refusal? {
@@ -155,10 +169,13 @@ enum PathGuard {
     }
 
     /// Every mounted file system's mount point, or nil when the list cannot be read.
+    /// - Note: `getmntinfo_r_np` hands each call a buffer of its own: `getmntinfo` shares one, and the leftover judgements
+    ///   ask from several threads at once.
     static func mountPoints() -> [String]? {
         var list: UnsafeMutablePointer<statfs>?
-        let count = getmntinfo(&list, MNT_NOWAIT)
+        let count = getmntinfo_r_np(&list, MNT_NOWAIT)
         guard count > 0, let list else { return nil }
+        defer { free(list) }
         return (0..<Int(count)).map { index in
             withUnsafeBytes(of: list[index].f_mntonname) { String(cString: $0.bindMemory(to: CChar.self).baseAddress!) }
         }
@@ -205,6 +222,10 @@ struct TargetGrant: Hashable, Sendable {
         case nodeModules
         /// A finished AI job's scratch folder: exactly `<jobs>/<id>/<scratch>` of a catalog tool's job store.
         case jobScratch
+        /// A simulator build of an app left in a work folder (`SimulatorBuild`), deleted whole.
+        case appCopy
+        /// A folder of screen captures and recordings only (`MediaWalk`); only the files the scan listed go, each checked.
+        case mediaFolder
     }
 
     let kind: Kind
@@ -241,6 +262,14 @@ struct TargetGrant: Hashable, Sendable {
             guard let workspace = XcodeCacheScanner.workspacePath(of: folder) else { return ("작업 공간 기록을 읽지 못했습니다", facts) }
             let has = { (name: String) in FileManager.default.fileExists(atPath: folder.appending(path: name).path(percentEncoded: false)) }
             guard has("Build") || has("SourcePackages") else { return ("Xcode 빌드 캐시 모양이 아닙니다", facts) }
+            // Inside a work tree, only a folder git ignores whole: tracked files there are a person's.
+            if let home = inputs.home, let tree = ProjectDiscovery.workTreeRoot(of: folder, home: home) {
+                switch Git.isIgnored(folder, project: tree, until: deadline) {
+                case nil: return ("git으로 확인하지 못했습니다", facts)
+                case false?: return ("git이 무시하는 폴더가 아닙니다", facts)
+                case true?: break
+                }
+            }
             if let alarm = facts.alarm { return (CacheRules.alarmReason(alarm), facts) }
             guard let idle = facts.idle(at: inputs.now) else { return ("다 훑지 못해 마지막 사용 시각을 모릅니다", facts) }
             if idle < inputs.ages.seconds(.buildCache) { return ("최근에 썼습니다.", facts) }
@@ -291,11 +320,17 @@ struct TargetGrant: Hashable, Sendable {
             if idle < inputs.ages.seconds(.general) { return ("최근에 썼습니다.", facts) }
             guard let open = inputs.open else { return ("열린 파일을 확인하지 못했습니다", facts) }
             if open.anyOpen(under: folder.path(percentEncoded: false)) { return ("지금 쓰는 파일이 있습니다", facts) }
+            // A work tree an app keeps for a task it may still be on: a file open anywhere in it keeps its outputs.
+            if let home = inputs.home, ProjectDiscovery.isInSupport(project, home: home), open.anyOpen(under: project.path(percentEncoded: false)) {
+                return ("작업 트리에서 쓰는 파일이 있습니다", facts)
+            }
             return (nil, facts)
         case .nodeModules:
             return NodeModules.refusal(grant.path, inputs)
         case .jobScratch:
             return JobScratch.refusal(grant.path, inputs)
+        case .appCopy, .mediaFolder:
+            return LeftoverScanner.refusal(grant, inputs)
         }
     }
 }

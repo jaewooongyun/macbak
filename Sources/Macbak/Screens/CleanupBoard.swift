@@ -368,7 +368,7 @@ final class CleanupRunner {
         now.isSelectable && now.targets == shown.targets && now.evidence == shown.evidence && now.manualOnly == shown.manualOnly
             && now.reproved == shown.reproved && now.trusted == shown.trusted
             && Set(now.guards.watchPaths) == Set(shown.guards.watchPaths) && Set(now.guards.bundleIDs) == Set(shown.guards.bundleIDs)
-            && Set(now.guards.toolIDs) == Set(shown.guards.toolIDs)
+            && Set(now.guards.toolIDs) == Set(shown.guards.toolIDs) && Set(now.guards.processNames) == Set(shown.guards.processNames)
     }
 
     /// The stale rows of `report`, each left with `reason`.
@@ -926,6 +926,70 @@ struct ConfirmCleanupSheet: View {
 
 /// Asking the on-device model about a folder nothing could tell, and approving the rule it proposes. Approving only
 /// makes the folder a choice: it is never ticked, and the run still checks it again.
+/// A person's cache folder kept because a program holds it open: an app among the holders can be quit from here, and
+/// the disk is scanned again after it closes, when the folder may go whole. Other programs are named, to quit by hand.
+private struct HolderQuit: View {
+    let item: CleanupCandidate
+    @Environment(CleanupCoordinator.self) private var cleanup
+    @State private var app: AppMemory?
+    @State private var confirming = false
+    @State private var quitting = false
+    @State private var result: String?
+
+    static func applies(to item: CleanupCandidate) -> Bool {
+        item.ruleSourced && item.verdict.reason == Evidence.inUseReason && !item.holders.isEmpty
+    }
+
+    /// The first holder that is an app this one may quit, as it is now: pid, bundle and launch, which the quit checks again.
+    /// Only the launch the scan saw holding it: the same pid, started when that one did, with a bundle id and an executable
+    /// named as a holder was. A pid may belong to another launch, or another app, by now.
+    static func quittable(_ pids: [Int32], holders: [String], starts: [Int32: Date]) -> AppMemory? {
+        for pid in pids {
+            guard let seen = starts[pid], let running = NSRunningApplication(processIdentifier: pid), !running.isTerminated,
+                  let bundleID = running.bundleIdentifier, let launched = running.launchDate, abs(launched.timeIntervalSince(seen)) < 2,
+                  let executable = running.executableURL?.lastPathComponent,
+                  holders.contains(where: { executable == $0 || ($0.count >= 15 && executable.hasPrefix($0)) }) else { continue }
+            let app = AppMemory(id: pid, name: running.localizedName ?? bundleID, icon: nil, footprint: 0, bundleID: bundleID, launched: launched)
+            if app.isQuittable { return app }
+        }
+        return nil
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if let app {
+                Button("\(app.name) 끄고 다시 검사") { confirming = true }
+                    .glassAction()
+                    .disabled(quitting)
+                if quitting { ProgressView().controlSize(.small) }
+            } else {
+                Text(item.holders.joined(separator: "·") + "을(를) 끈 뒤 다시 검사하면 통째로 고를 수 있습니다")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            if let result { Text(result).font(.callout).foregroundStyle(.secondary) }
+        }
+        .task(id: item.holderPIDs) { app = Self.quittable(item.holderPIDs, holders: item.holders, starts: item.holderStarts) }
+        .confirmationDialog("\(app?.name ?? "앱")을(를) 끌까요?", isPresented: $confirming) {
+            Button("끄기") { quit() }
+            Button("취소", role: .cancel) {}
+        } message: {
+            Text("저장하지 않은 내용이 있으면 앱이 물어봅니다. 꺼지면 디스크를 다시 검사해 이 폴더를 통째로 고를 수 있는지 봅니다.")
+        }
+    }
+
+    private func quit() {
+        guard let app else { return }
+        quitting = true
+        result = nil
+        Task {
+            let outcome = await AppQuitter.quit(app)
+            if outcome == .quit || outcome == .gone { await cleanup.rescan() }
+            result = outcome.reason
+            quitting = false
+        }
+    }
+}
+
 private struct RuleAsk: View {
     let item: CleanupCandidate
     let input: ExploreInput
@@ -1029,13 +1093,14 @@ struct CandidateRow: View {
                         InfoButton(text: Self.modelInfo(seen))
                     }
                 }
-                Text(item.detail).font(.callout).foregroundStyle(.secondary)
+                DetailWithPath(detail: item.detail, location: item.location, opensFolder: item.kind == .media)
                 // Every ready row shares one reason, which the board's ⓘ states.
                 if showsReason && item.verdict.status != .ready {
                     Text(item.reasonText).font(.callout).foregroundStyle(.secondary)
                 }
                 if let command = item.toolCommand { CommandChip(command: command) }
                 if let input = item.askInput { RuleAsk(item: item, input: input) }
+                if HolderQuit.applies(to: item) { HolderQuit(item: item) }
             }
             Spacer(minLength: 16)
             Text((item.lowerBound ? "≥ " : "") + item.bytes.diskText).font(.body.monospacedDigit())

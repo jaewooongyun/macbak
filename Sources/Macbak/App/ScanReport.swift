@@ -15,11 +15,19 @@ enum ScanReport {
         let started = Date.now
         var finished = false
         var expandedSeconds: Double?
+        var early: [(id: String, refusal: String?)] = []
+        var spaceSeconds: Double?
         Task {
             await coordinator.scan()
             let expandedStarted = Date.now
             await coordinator.scanProjects()
             expandedSeconds = Date.now.timeIntervalSince(expandedStarted)
+            // The leftover rows right away, before the waits below age them past the result lifetime.
+            early = await manualPreflight(coordinator.rows(in: .leftovers), executor: CleanupExecutor())
+            // The space map after the expanded scan, never beside it, as the dashboard's button does.
+            let spaceStarted = Date.now
+            await coordinator.measureSpace()
+            spaceSeconds = Date.now.timeIntervalSince(spaceStarted)
             await ai.wake()
             await storage.scan(using: ai)
             finished = true
@@ -77,9 +85,15 @@ enum ScanReport {
                                   discovery: coordinator.discovery, standardCaches: XcodeCacheScanner.standardCaches(FileManager.default.homeDirectoryForCurrentUser).count,
                                   memory: BorrowerMemory.live().load(), lifts: coordinator.lifts.count, processes: processes,
                                   readFailures: coordinator.readFailures.count, ruleRows: rows.filter(\.ruleSourced).count,
-                                  expandedSeconds: expandedSeconds)) {
+                                  expandedSeconds: expandedSeconds, leftovers: coordinator.rows(in: .leftovers))) {
             print(line)
         }
+        print("")
+        for line in spaceLines(coordinator.spaceMap, seconds: spaceSeconds, used: SystemReader.disk()?.used, rows: rows,
+                               swap: SystemReader.memory()?.swapUsed) {
+            print(line)
+        }
+        print(processNameLine())
         for area in CleanupCoordinator.Area.allCases {
             let found = coordinator.rows(in: area)
             print("\n== \(area.title): \(found.count)")
@@ -113,8 +127,15 @@ enum ScanReport {
                 case .deleteSimulator, .deleteRuntime: return false
                 case .removeItem, .removeFiles: break
                 }
-                // A granted folder has no root: the executor checks exactly it, below the home.
+                // A granted folder has no root: the executor checks exactly it, below the home; for a folder of captures,
+                // each listed file inside it, and it refuses only when none passes.
                 if let grant = target.grant {
+                    if case .removeFiles(let files) = target.action {
+                        return !files.contains { file in
+                            PathGuard.checkInside(URL(fileURLWithPath: file.path), grant: grant.path, identity: file.identity, home: home,
+                                                  forbidden: CleanupRoots.forbidden(home: home), mounts: PathGuard.mountPoints()) == nil
+                        }
+                    }
                     return PathGuard.checkExact(target.path, grant: grant.path, identity: target.identity, home: home,
                                                 forbidden: CleanupRoots.forbidden(home: home), mounts: PathGuard.mountPoints()) != nil
                 }
@@ -133,13 +154,20 @@ enum ScanReport {
         let skipped = (verdicts ?? []).filter { $0.refusal != nil }
         print("shallow rows a run would skip now: \(skipped.count)")
         for row in skipped { print("  \(row.id)\t\(row.refusal ?? "")") }
-        // Every row a person ticks by hand, each on its own: a batch would mark rows whose paths overlap as refused,
-        // which a person never ticks together.
+        // The leftover rows, checked right after the expanded scan; too old a scan counted apart from a real refusal.
+        let earlyRefused = early.filter { $0.refusal != nil && $0.refusal != CleanupExecutor.staleRefusal }
+        print("leftover rows a run would skip right after the scan: \(earlyRefused.count) of \(early.count)"
+              + " · expired \(early.filter { $0.refusal == CleanupExecutor.staleRefusal }.count)")
+        for row in earlyRefused { print("  \(row.id)\t\(row.refusal ?? "")") }
+        // Every other row a person ticks by hand, each on its own: a batch would mark rows whose paths overlap as
+        // refused, which a person never ticks together.
+        let checked = Set(early.map(\.id))
         var manual: [(id: String, refusal: String?)]?
-        Task { manual = await manualPreflight(rows, executor: executor) }
+        Task { manual = await manualPreflight(rows.filter { !checked.contains($0.id) }, executor: executor) }
         while manual == nil { RunLoop.main.run(until: .now.addingTimeInterval(0.2)) }
         let refused = (manual ?? []).filter { $0.refusal != nil }
-        print("hand-picked rows a run would skip now: \(refused.count) of \(manual?.count ?? 0)")
+        print("hand-picked rows a run would skip now: \(refused.count) of \(manual?.count ?? 0)"
+              + " · expired \(refused.filter { $0.refusal == CleanupExecutor.staleRefusal }.count)")
         for row in refused { print("  \(row.id)\t\(row.refusal ?? "")") }
         exit(0)
     }
@@ -177,6 +205,8 @@ enum ScanReport {
         var ruleRows = 0
         /// How long `scanProjects()` took; nil when not measured.
         var expandedSeconds: Double?
+        /// Simulator builds and folders of captures, as listed.
+        var leftovers: [CleanupCandidate] = []
     }
 
     /// A row in the per-area listing, marked when the dashboard ticks it to begin with or only a re-proof cleared it.
@@ -205,6 +235,13 @@ enum ScanReport {
             lines.append("검사하지 않은 곳: " + (discovery.skipped.isEmpty ? "없음" : discovery.skipped.joined(separator: " · ")))
             lines.append("차용 지도 범위: 표준 빌드 캐시 \(summary.standardCaches)곳 + 찾은 빌드 캐시 \(discovery.derivedData.count)곳")
             lines.append("git 목록: 실패 \(discovery.gitFailed)곳 · 시간이 모자라 못 봄 \(discovery.gitUnattempted)곳")
+            let apps = summary.leftovers.filter { $0.kind == .appCopies }, media = summary.leftovers.filter { $0.kind == .media }
+            func sized(_ rows: [CleanupCandidate]) -> String {
+                "\(rows.count)줄 · 고를 수 있음 \(rows.filter(\.isSelectable).count) · \(rows.filter(\.isSelectable).reduce(0) { $0 + $1.bytes }.diskText)"
+            }
+            lines.append("작업 폴더 앱 사본: 찾음 \(discovery.appCopies.count) · " + sized(apps))
+            lines.append("화면·녹화 폴더: 찾음 \(discovery.mediaFolders.count) · " + sized(media))
+            lines.append("앱 사본·화면 기록 중 최근이라 뺌 \(discovery.leftoverRecent) · 시간이 다 돼 못 봄 \(discovery.leftoverLate)")
         } else {
             lines.append("확장 탐색: 하지 않음")
         }
@@ -224,6 +261,35 @@ enum ScanReport {
             lines.append("메모리 쪽: 프로세스 목록을 읽지 못함")
         }
         return lines
+    }
+
+    /// The space map as the disk screen shows it: roots of 1 GB or more with what the list offers in each, the measured sum
+    /// beside the volume's own count, and swap.
+    nonisolated static func spaceLines(_ map: SpaceMap?, seconds: Double?, used: Int64?, rows: [CleanupCandidate], swap: UInt64?) -> [String] {
+        var lines = ["스왑: " + (DiskScreen.swapText(swap) ?? (swap == nil ? "읽지 못함" : "1 GB 미만"))]
+        guard let map else { return lines + ["공간 지도: 재지 않음"] }
+        lines.append("공간 지도: " + (seconds.map { String(format: "%.1f초", $0) } ?? "") + " · " + SpaceMapCard.summary(map, used: used))
+        for node in map.roots where node.bytes >= SpaceMapCard.threshold {
+            let offered = SpaceMap.offered(under: node, rows)
+            lines.append("  \(node.lowerBound ? "≥" : "")\(node.bytes.diskText)\t\(node.name)" + (offered > 0 ? "\t정리 후보 \(offered.diskText)" : "")
+                         + (node.onHomeVolume ? "" : "\t다른 볼륨"))
+        }
+        return lines
+    }
+
+    /// Whether the names `lsof` gives holders are the names the kernel lists running processes by, which the quit check
+    /// compares: pids both read, and how many names differ. Counts only.
+    nonisolated static func processNameLine() -> String {
+        guard let output = Command.run("/usr/sbin/lsof", ["-n", "-Fpc"], timeout: .seconds(15)), output.status == 0,
+              let snapshot = ProcessSnapshot.capture() else { return "프로세스 이름 대조: 읽지 못함" }
+        var lsof: [Int32: String] = [:]
+        var pid: Int32 = 0
+        for line in String(decoding: output.stdout, as: UTF8.self).split(separator: "\n") {
+            if line.first == "p" { pid = Int32(line.dropFirst()) ?? 0 } else if line.first == "c" { lsof[pid] = String(line.dropFirst()) }
+        }
+        let both = lsof.compactMap { pid, name in snapshot.entries[pid]?.name.map { (name, $0) } }
+        return "프로세스 이름 대조: 둘 다 읽은 pid \(both.count) · 다른 이름 \(both.filter { $0.0 != $0.1 }.count) · 실행 중 이름 집합 "
+            + (snapshot.names() == nil ? "믿을 수 없음" : "읽음")
     }
 
     /// What the 2026-11-24 work added, one line each: rows nothing could tell, the person's rules, the disk summary and

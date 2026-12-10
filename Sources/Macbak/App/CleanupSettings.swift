@@ -8,7 +8,7 @@ import Observation
 struct CleanupAges: Equatable, Sendable {
     enum Item: String, CaseIterable, Sendable {
         case buildCache, appCache, general, logs, deviceSupportProtect, deviceSupportShallow, simulatorQuiet
-        case aiChatLogs, aiJobScratch, nodeModules, aiSessionIdle
+        case aiChatLogs, aiJobScratch, nodeModules, aiSessionIdle, workCopies
 
         var title: String {
             switch self {
@@ -23,6 +23,7 @@ struct CleanupAges: Equatable, Sendable {
             case .aiJobScratch: "끝난 AI 작업 임시 파일"
             case .nodeModules: "오래 안 쓴 프로젝트의 node_modules"
             case .aiSessionIdle: "오래 쉬는 AI 세션"
+            case .workCopies: "작업 폴더의 앱 사본·화면 기록"
             }
         }
 
@@ -38,6 +39,7 @@ struct CleanupAges: Equatable, Sendable {
             case .aiJobScratch: [3, 7, 14, 30]
             case .nodeModules: [30, 60, 90, 180]
             case .aiSessionIdle: [6, 12, 24, 48, 72]
+            case .workCopies: [7, 14, 30, 60, 90]
             }
         }
 
@@ -58,6 +60,8 @@ struct CleanupAges: Equatable, Sendable {
     var aiJobScratch = 7
     var nodeModules = 60
     var aiSessionIdle = 24
+    /// App bundles, device packages and picture-only folders left in work folders (the expanded scan); a person picks them.
+    var workCopies = 14
 
     subscript(item: Item) -> Int {
         get {
@@ -73,6 +77,7 @@ struct CleanupAges: Equatable, Sendable {
             case .aiJobScratch: aiJobScratch
             case .nodeModules: nodeModules
             case .aiSessionIdle: aiSessionIdle
+            case .workCopies: workCopies
             }
         }
         set {
@@ -88,6 +93,7 @@ struct CleanupAges: Equatable, Sendable {
             case .aiJobScratch: aiJobScratch = newValue
             case .nodeModules: nodeModules = newValue
             case .aiSessionIdle: aiSessionIdle = newValue
+            case .workCopies: workCopies = newValue
             }
         }
     }

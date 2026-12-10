@@ -329,6 +329,15 @@ enum CacheRules {
     ///   notes) does not hold a row back when git shows it is tracked and unchanged; one changed or added there does.
     @Sendable static func blocksShallow(_ url: URL) -> Bool { blocksShallow(url, reprove: false) }
 
+    /// Files a person writes rather than a program caches: documents, notes, source and design files. A folder a rule
+    /// handed over keeps its recent use while one is anywhere inside (`GeneralCacheScanner`'s lift). Pictures and video
+    /// are left out: thumbnail caches are full of them.
+    static let personalExtensions = shallowBlockerExtensions + sourceExtensions + [".md", ".txt", ".py", ".ts", ".tsx", ".js", ".kt", ".java",
+                                                                                     ".go", ".rs", ".rb", ".csv", ".psd", ".sketch", ".fig", ".heic"]
+    @Sendable static func isPersonalFile(_ url: URL, isFolder: Bool) -> Bool {
+        !isFolder && personalExtensions.contains(where: url.lastPathComponent.lowercased().hasSuffix)
+    }
+
     /// The same, with `reprove` and the proof's deadline handed to the package proof (the expanded scan only).
     @Sendable static func blocksShallow(_ url: URL, reprove: Bool, until: ContinuousClock.Instant? = nil) -> Bool {
         shallowBlockerExtensions.contains(where: url.lastPathComponent.lowercased().hasSuffix)

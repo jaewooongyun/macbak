@@ -99,10 +99,13 @@ struct OpenFiles: Sendable {
     private let paths: [String]
     /// The command that had each path open, in the same order; for the reasons rows show only.
     private let commands: [String]
+    /// The process that had each path open, in the same order; 0 when not known. For offering to quit a holding app.
+    private let pids: [Int32]
 
-    init(paths: [String], commands: [String] = []) {
+    init(paths: [String], commands: [String] = [], pids: [Int32] = []) {
         self.paths = paths
         self.commands = commands.count == paths.count ? commands : Array(repeating: "", count: paths.count)
+        self.pids = pids.count == paths.count ? pids : Array(repeating: 0, count: paths.count)
     }
 
     static func capture() -> OpenFiles? {
@@ -119,40 +122,57 @@ struct OpenFiles: Sendable {
         guard lines.count >= minimumLines else { return nil }
         var own = false
         var command = ""
-        var entries: [(path: String, command: String)] = []
+        var pid: Int32 = 0
+        var entries: [(path: String, command: String, pid: Int32)] = []
         for line in lines {
             switch line.first {
             case "p":
-                own = Int32(line.dropFirst()) == ownPID
+                pid = Int32(line.dropFirst()) ?? 0
+                own = pid == ownPID
                 command = ""
             case "c":
                 command = String(line.dropFirst())
                 if command == "Macbak" { own = true }
-            case "n": if !own, line.hasPrefix("n/") { entries.append((PathKey.fold(String(line.dropFirst())), command)) }
+            case "n": if !own, line.hasPrefix("n/") { entries.append((PathKey.fold(String(line.dropFirst())), command, pid)) }
             default: break
             }
         }
         entries.sort { $0.path < $1.path }
-        return OpenFiles(paths: entries.map(\.path), commands: entries.map(\.command))
+        return OpenFiles(paths: entries.map(\.path), commands: entries.map(\.command), pids: entries.map(\.pid))
     }
 
-    /// The programs that have `root`, or anything below it, open: each name once, sorted, nameless ones left out.
-    func holders(under root: String) -> [String] {
+    /// Stands for a holder `lsof` gave no name for, where one must not go unnoticed.
+    static let unnamed = "이름 모를 프로그램"
+
+    /// The programs that have `root`, or anything below it, open: each name once, sorted, nameless ones left out unless
+    /// `keepUnnamed`, which names them `unnamed`.
+    func holders(under root: String, keepUnnamed: Bool = false) -> [String] {
+        let names = Set(entries(under: root).map { commands[$0] })
+        return names.compactMap { $0.isEmpty ? (keepUnnamed ? Self.unnamed : nil) : $0 }.sorted()
+    }
+
+    /// The processes that have `root`, or anything below it, open: each once, sorted, unknown ones left out.
+    func holderPIDs(under root: String) -> [Int32] {
+        Set(entries(under: root).map { pids[$0] }).filter { $0 > 0 }.sorted()
+    }
+
+    /// The indexes of `root` itself and of everything below it.
+    private func entries(under root: String) -> [Int] {
         var key = PathKey.fold(root)
         while key.count > 1, key.hasSuffix("/") { key.removeLast() }
-        var names = Set<String>()
+        var found: [Int] = []
         var index = lowerBound(key)
         while index < paths.count, paths[index] == key {
-            names.insert(commands[index])
+            found.append(index)
             index += 1
         }
         let prefix = key.hasSuffix("/") ? key : key + "/"
         index = lowerBound(prefix)
         while index < paths.count, paths[index].hasPrefix(prefix) {
-            names.insert(commands[index])
+            found.append(index)
             index += 1
         }
-        return names.filter { !$0.isEmpty }.sorted()
+        return found
     }
 
     /// Whether a process has `root` itself, or anything below it, open. `/a/b-old` is not below `/a/b`.

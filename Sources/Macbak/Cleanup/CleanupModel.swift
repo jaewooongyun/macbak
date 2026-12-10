@@ -32,6 +32,8 @@ struct CleanupGuards: Hashable, Sendable {
     var bundleIDs: [String] = []
     /// AI tools whose running protects it.
     var toolIDs: [String] = []
+    /// Programs, by process name, whose running protects it: those seen holding a rule's folder before they were quit.
+    var processNames: [String] = []
 }
 
 /// A file as it was when listed for deletion.
@@ -85,12 +87,13 @@ extension CleanupCandidate {
 /// each scanner gives its rows unless the scanner set the row's `kind`; whatever else reaches the board is an AI tool's
 /// storage row.
 enum CleanupKind: CaseIterable, Sendable {
-    case xcodeBuild, projectOutput, simulators, aiTools, appCaches, devTools
+    case xcodeBuild, projectOutput, appCopies, media, simulators, aiTools, appCaches, devTools
 
     init(id: String) {
         let prefixes: [(String, CleanupKind)] = [
             ("xcode.", .xcodeBuild), ("project.derivedData.", .xcodeBuild),
             ("project.artifact.", .projectOutput), ("project.nodeModules.", .projectOutput),
+            ("work.app.", .appCopies), ("work.media.", .media),
             ("simulator.", .simulators), ("devicesupport.", .simulators), ("runtime.", .simulators),
             ("caches.", .appCaches), ("logs.", .appCaches),
             ("general.", .devTools),
@@ -102,6 +105,8 @@ enum CleanupKind: CaseIterable, Sendable {
         switch self {
         case .xcodeBuild: "Xcode 빌드 캐시"
         case .projectOutput: "프로젝트 빌드 산출물"
+        case .appCopies: "작업 폴더의 앱 사본"
+        case .media: "오래된 화면·녹화"
         case .simulators: "시뮬레이터·기기"
         case .aiTools: "AI 도구"
         case .appCaches: "앱 캐시·로그"
@@ -113,6 +118,8 @@ enum CleanupKind: CaseIterable, Sendable {
         switch self {
         case .xcodeBuild: "hammer"
         case .projectOutput: "shippingbox"
+        case .appCopies: "app.badge"
+        case .media: "photo.on.rectangle"
         case .simulators: "iphone"
         case .aiTools: "sparkles"
         case .appCaches: "app.dashed"

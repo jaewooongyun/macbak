@@ -109,6 +109,21 @@ struct CleanupCandidate: Identifiable, Sendable {
     var ruleSourced = false
     /// The programs that had a file open in it at the scan, for the row's reason only; a judgement never reads them.
     var holders: [String] = []
+    /// The processes behind `holders`, for offering to quit an app among them; never read by a judgement.
+    var holderPIDs: [Int32] = []
+    /// When each of `holderPIDs` started, as the scan read it: a pid running another launch by now is not offered.
+    var holderStarts: [Int32: Date] = [:]
+    /// The folder the row stands for when its targets are what is inside it (a cache whose contents go, the folder
+    /// staying); `location` finds the rest from the targets.
+    var place: URL?
+
+    /// Where the row's path link leads: the folder it stands for, its one target, or the folder its targets sit in; else
+    /// what it watches or what the model was shown. nil for a row with nothing on disk to show.
+    var location: URL? {
+        if let place { return place }
+        if targets.count == 1 { return targets[0].path }
+        return targets.first?.root ?? guards.watchPaths.first ?? askInput?.url ?? exploreInput?.url
+    }
 
     var verdict: Verdict { evaluate(evidence) }
 
@@ -134,6 +149,9 @@ struct CleanupCandidate: Identifiable, Sendable {
         row.kind = kind
         row.ruleSourced = ruleSourced
         row.holders = holders
+        row.holderPIDs = holderPIDs
+        row.holderStarts = holderStarts
+        row.place = place
         return row
     }
 }
@@ -201,6 +219,39 @@ extension CleanupCandidate {
             sample.targets = nowhere
             return sample
         }
+    }()
+
+    /// Sample rows of what work folders leave behind, for snapshots: simulator builds and a folder of captures to pick,
+    /// and a person's cache folder held by a program left running. Targets point nowhere real.
+    static let leftoverSamples: [CleanupCandidate] = {
+        func gb(_ value: Double) -> Int64 { Int64(value * 1_000_000_000) }
+        func row(_ id: String, _ name: String, _ detail: String, _ symbol: String, _ size: Double, kind: CleanupKind, reason: String) -> CleanupCandidate {
+            var evidence = Evidence(verified: true, inUse: false, regenerable: true)
+            evidence.userData = true
+            evidence.userDataReason = reason
+            let path = URL(fileURLWithPath: "/nonexistent/sample/" + id)
+            var row = CleanupCandidate(id: id, name: name, detail: detail, symbol: symbol, bytes: gb(size), evidence: evidence,
+                                       targets: [CleanupTarget(path: path, root: path.deletingLastPathComponent(), identity: nil, action: .removeItem)])
+            row.kind = kind
+            row.manualOnly = true
+            return row
+        }
+        var held = CleanupCandidate(id: "general.sample.held", name: "blob-store", detail: "~/tools/sync/blob-store · 오늘 사용", symbol: "folder",
+                                    bytes: gb(2.4), evidence: Evidence(verified: true, inUse: true, regenerable: true),
+                                    targets: [CleanupTarget(path: URL(fileURLWithPath: "/nonexistent/sample/blob-store/a"),
+                                                            root: URL(fileURLWithPath: "/nonexistent/sample/blob-store"), identity: nil, action: .removeItem)])
+        held.ruleSourced = true
+        held.manualOnly = true
+        held.holders = ["SyncTool"]
+        return [
+            row("work.app.sample.a", "fix-wip4 · Demo.app", "~/dev/demo/_build/fix-wip4/Demo.app · 시뮬레이터 빌드 · 28일 전 사용", "app.badge", 0.52,
+                kind: .appCopies, reason: LeftoverScanner.appReason),
+            row("work.app.sample.b", "builds · Demo.app", "~/dev/demo/review/builds/Demo.app · 시뮬레이터 빌드 · 41일 전 사용", "app.badge", 0.49,
+                kind: .appCopies, reason: LeftoverScanner.appReason),
+            row("work.media.sample", "shots · 화면·녹화 212개", "~/dev/demo/measure/shots · 37일 전 사용", "photo.on.rectangle", 1.6,
+                kind: .media, reason: LeftoverScanner.mediaReason),
+            held,
+        ]
     }()
 
     /// Sample rows of the general area, for snapshots: a ready cache, choices from the rules and from the on-device model,

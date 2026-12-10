@@ -80,6 +80,7 @@ enum AppCacheScanner {
                 guards: CleanupGuards(bundleIDs: name.contains(".") ? [name] : []))
             candidate.toolCommand = rules.devRow?.command.isEmpty == false ? rules.devRow?.command : nil
             candidate.holders = ScanSupport.holders(context, [item])
+            candidate.place = item
             // Apple promises an app's Caches can be re-created, and the person's rule deletes them after 3 idle days. An
             // app cache goes to the shallow clean-up, which deletes without a click, only when the rules recognise what
             // is in it and nothing inside looks like a document: what only the 3-day rule ticks (the model can veto it,

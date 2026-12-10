@@ -8,13 +8,13 @@ import Observation
 @Observable
 final class CleanupCoordinator {
     enum Area: String, CaseIterable, Sendable {
-        case xcode, appCaches, devices, general, runtimes, projects, jobs
+        case xcode, appCaches, devices, general, runtimes, projects, leftovers, jobs
 
         /// What `scan()` reads: the loop, the menu and the dashboard.
         static let regular: [Area] = [.xcode, .appCaches, .devices, .general]
         /// What only the expanded scan reads (the dashboard's `scanEverything()` and `--scan-report`): slow, or outside
         /// the usual places.
-        static let expanded: [Area] = [.runtimes, .projects, .jobs]
+        static let expanded: [Area] = [.runtimes, .projects, .leftovers, .jobs]
 
         var title: String {
             switch self {
@@ -24,6 +24,7 @@ final class CleanupCoordinator {
             case .general: "개발 도구·기타 캐시"
             case .runtimes: "시뮬레이터 런타임"
             case .projects: "프로젝트 안 빌드 캐시"
+            case .leftovers: "작업 폴더의 앱 사본·화면 기록"
             case .jobs: "끝난 AI 작업 임시 파일"
             }
         }
@@ -34,7 +35,7 @@ final class CleanupCoordinator {
         func applies(to environment: WorkEnvironment?) -> Bool {
             switch self {
             case .xcode, .devices, .runtimes: environment?.has(.apple) ?? true
-            case .appCaches, .general, .projects, .jobs: true
+            case .appCaches, .general, .projects, .leftovers, .jobs: true
             }
         }
     }
@@ -82,6 +83,17 @@ final class CleanupCoordinator {
     private(set) var approvalRefusals: [String: String] = [:]
     /// Usual rows the expanded scan proved again, by id; dropped once that scan is older than the result lifetime.
     private(set) var lifts: [String: ReproofLift] = [:]
+    /// Where the disk's space went, from the last time a person asked (`measureSpace`); nil before.
+    private(set) var spaceMap: SpaceMap?
+    private(set) var measuringSpace = false
+    /// The measurement in progress, which the expanded scan waits for and which waits for it: two walks of the home at
+    /// once slowed each other until the scan's budget ran out (2026-12-09).
+    @ObservationIgnored private var spaceTask: Task<Void, Never>?
+    /// The expanded scan's leftover rows before other rows that overlap them are taken out (`unclash`).
+    @ObservationIgnored private var leftoverRows: [CleanupCandidate] = []
+    /// The programs a scan this session saw holding a person's rule folder open, by row id. Once all of them have quit,
+    /// the folder may go whole though it changed recently (`GeneralCacheScanner`); kept until the app quits.
+    private(set) var heldBy: [String: [String]] = [:]
     /// The ages picked in Settings; nil keeps the defaults.
     let settings: CleanupSettings?
     @ObservationIgnored private let sources: Scanning
@@ -133,8 +145,9 @@ final class CleanupCoordinator {
     }
 
     init(fixture: [Area: [CleanupCandidate]], explorer: CacheExplorer = CacheExplorer(), narrator: DiskNarrator = DiskNarrator(),
-         advisor: RuleAdvisor = RuleAdvisor()) {
+         advisor: RuleAdvisor = RuleAdvisor(), spaceMap: SpaceMap? = nil) {
         candidates = fixture
+        self.spaceMap = spaceMap
         scannedAt = .now
         scansDisk = false
         self.explorer = explorer
@@ -225,14 +238,36 @@ final class CleanupCoordinator {
 
     /// Starts the expanded scan, likewise.
     private func startProjects() -> Task<Void, Never> {
+        // Taken now: each of the two waits only for the other one already running when it started, never in a circle.
+        let measuring = spaceTask
         let task = Task { [self] in
             // Shown before the open-files snapshot the context takes, which takes seconds.
             scanning.formUnion(Area.expanded)
+            await measuring?.value
             await scanExpanded(context: await sources.context(ages))
             projectsTask = nil
         }
         projectsTask = task
         return task
+    }
+
+    /// Measures where the space went, after any expanded scan in progress; a second request joins the one running. The
+    /// dashboard's button and `--scan-report` only.
+    func measureSpace(budget: Duration = .seconds(180)) async {
+        guard scansDisk else { return }
+        if let spaceTask { await spaceTask.value; return }
+        let scanning = projectsTask
+        let task = Task { [self] in
+            measuringSpace = true
+            await scanning?.value
+            let home = FileManager.default.homeDirectoryForCurrentUser
+            let deadline = ContinuousClock.now.advanced(by: budget)
+            spaceMap = await Task.detached(priority: .utility) { SpaceMap.measure(home: home, until: deadline) }.value
+            measuringSpace = false
+            spaceTask = nil
+        }
+        spaceTask = task
+        await task.value
     }
 
     /// The expanded scan, for the dashboard's `scanEverything()` and `--scan-report` only — never the loop or the menu.
@@ -248,9 +283,12 @@ final class CleanupCoordinator {
     private func scanAll() async {
         explorer.cancel()
         scanning.formUnion(Area.regular)
-        let context = await sources.context(ages)
+        var context = await sources.context(ages)
+        context.heldBefore = heldBy
         environment = context.environment
         await scanAreas(Area.regular, context: context)
+        heldBy = Self.held(candidates[.general] ?? [], before: heldBy)
+        unclash()
         if scansDisk {
             let home = context.home
             readFailures = await Task.detached(priority: .utility) { GeneralCacheScanner.denied(home: home) }.value
@@ -293,7 +331,7 @@ final class CleanupCoordinator {
         enum Part: Sendable {
             case runtimes([CleanupCandidate])
             case jobs([CleanupCandidate])
-            case projects([CleanupCandidate], ProjectDiscovery.Result, reproved: [CleanupCandidate])
+            case projects([CleanupCandidate], ProjectDiscovery.Result, reproved: [CleanupCandidate], leftovers: [CleanupCandidate])
         }
         let sources = sources
         let deadline = ContinuousClock.now.advanced(by: sources.judgeBudget)
@@ -322,7 +360,19 @@ final class CleanupCoordinator {
                 let usual = Set(standard.map(key))
                 let broken = lending.broken.filter { usual.contains(key(URL(fileURLWithPath: $0))) }
                 let late = ContinuousClock.now >= deadline
-                return .projects(rows, found, reproved: broken.isEmpty || late ? [] : sources.reprove(context, broken))
+                let reproved = broken.isEmpty || late ? [] : sources.reprove(context, broken)
+                // Simulator builds and folders of captures, after the build outputs and in what is left of the same budget.
+                let left = LeftoverScanner.rows(apps: discovery.appCopies, media: discovery.mediaFolders, context: context)
+                found.leftoverRecent = left.recent
+                found.leftoverLate = left.late
+                if left.late > 0 {
+                    found.partial = true
+                    found.skipped.append("시간이 다 돼 확인하지 못한 앱 사본·화면 기록 \(left.late)곳")
+                }
+                // Inside or around a build output of this scan: that row speaks for it.
+                let outputs = rows.flatMap { $0.targets.map { ProjectDiscovery.key($0.path) } }
+                let leftovers = left.rows.filter { !Self.clashes($0, outputs) }
+                return .projects(rows, found, reproved: reproved, leftovers: leftovers)
             }
             for await part in group {
                 switch part {
@@ -332,8 +382,11 @@ final class CleanupCoordinator {
                 case .jobs(let rows):
                     candidates[.jobs] = Self.stamped(rows, context)
                     scanning.remove(.jobs)
-                case .projects(let rows, let found, let reproved):
+                case .projects(let rows, let found, let reproved, let leftovers):
                     candidates[.projects] = Self.stamped(rows, context)
+                    leftoverRows = Self.stamped(leftovers, context)
+                    unclash()
+                    scanning.remove(.leftovers)
                     discovery = found
                     // The dashboard reads both at once: the usual Xcode rows may not be in yet.
                     if scanning.contains(.xcode) {
@@ -356,6 +409,46 @@ final class CleanupCoordinator {
         }
         projectsScannedAt = context.now
         projectsScannedAges = context.ages
+    }
+
+    /// The leftover rows without those inside or around a target of the latest usual rows (a person's rule folder can hold
+    /// a simulator build): two rows over the same files would count them twice, and a run refuses both.
+    private func unclash() {
+        let others = (candidates[.general] ?? []).flatMap { row in row.targets.map { ProjectDiscovery.key($0.path) } + [row.place].compactMap { $0.map(ProjectDiscovery.key) } }
+        candidates[.leftovers] = leftoverRows.filter { !Self.clashes($0, others) }
+    }
+
+    /// Whether a row's targets sit inside, around or on any of `paths` (folded keys).
+    nonisolated static func clashes(_ row: CleanupCandidate, _ paths: [String]) -> Bool {
+        let sorted = paths.sorted(), listed = Set(paths)
+        return row.targets.contains { target in
+            let path = ProjectDiscovery.key(target.path)
+            if listed.contains(path) { return true }
+            // Around: the first listed path not before `path/` is below it when it starts with that.
+            let below = path + "/"
+            var low = 0, high = sorted.count
+            while low < high {
+                let mid = (low + high) / 2
+                if sorted[mid] < below { low = mid + 1 } else { high = mid }
+            }
+            if low < sorted.count, sorted[low].hasPrefix(below) { return true }
+            // Inside: one of its folders is listed.
+            var folder = (path as NSString).deletingLastPathComponent
+            while folder.count > 1 {
+                if listed.contains(folder) { return true }
+                folder = (folder as NSString).deletingLastPathComponent
+            }
+            return false
+        }
+    }
+
+    /// `before` with the programs each rule row is held by now added, each name once.
+    nonisolated static func held(_ rows: [CleanupCandidate], before: [String: [String]]) -> [String: [String]] {
+        var held = before
+        for row in rows where row.ruleSourced && !row.holders.isEmpty {
+            held[row.id] = Array(Set(held[row.id, default: []] + row.holders)).sorted()
+        }
+        return held
     }
 
     /// A re-proven row that a person may pick where the usual row with the same targets and last use is protected.
@@ -445,8 +538,9 @@ final class CleanupCoordinator {
     /// The person's rules as the file holds them now.
     func rules() -> UserRuleStore.State { ruleStore?.load() ?? .none }
 
-    /// A scan that starts after the rules changed: one in progress read them before, so it is waited for, not joined.
-    private func rescan() async {
+    /// A scan that starts after any in progress, which read the disk before: after the rules changed, or an app holding a
+    /// folder was quit. It is waited for, not joined.
+    func rescan() async {
         if let current { await current.value }
         await scan()
     }
@@ -504,6 +598,8 @@ final class CleanupCoordinator {
     /// Drops rows a clean-up deleted, so lists are right without a full rescan.
     func forget(_ ids: Set<String>) {
         for area in Area.allCases { candidates[area]?.removeAll { ids.contains($0.id) } }
+        // The leftover rows are listed again from here after each usual scan (`unclash`).
+        leftoverRows.removeAll { ids.contains($0.id) }
         for id in ids { lifts.removeValue(forKey: id) }
     }
 
@@ -515,7 +611,7 @@ final class CleanupCoordinator {
         case .general: GeneralCacheScanner.scan(context)
         case .runtimes: RuntimeScanner.scan(context)
         // Made by `scanProjects()` from its walk, which also feeds the borrower map; never scanned on its own.
-        case .projects: []
+        case .projects, .leftovers: []
         case .jobs: JobScratchScanner.scan(context)
         }
     }
@@ -535,7 +631,10 @@ final class CleanupCoordinator {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: home.appending(path: "Library/Caches").path(percentEncoded: false))) ?? []
         let installed = Set(names.filter { $0.contains(".") && NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil })
         let openFiles = await Task.detached(priority: .utility) { OpenFiles.capture() }.value
+        let snapshot = ProcessSnapshot.capture()
+        let starts = Dictionary(uniqueKeysWithValues: (snapshot?.entries ?? [:]).compactMap { pid, entry in entry.start.map { (pid, $0) } })
         return ScanContext(home: home, now: .now, openFiles: openFiles, runningBundleIDs: running, installedBundleIDs: installed, ages: ages,
-                           borrowerMemory: .live(), environment: WorkEnvironment.detect(home: home), userRules: UserRuleStore(home: home).load().paths)
+                           borrowerMemory: .live(), environment: WorkEnvironment.detect(home: home), userRules: UserRuleStore(home: home).load().paths,
+                           runningNames: snapshot?.names(), processStarts: starts)
     }
 }

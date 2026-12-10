@@ -13,6 +13,7 @@ private func row(_ id: String, gb: Double = 1, targets: Bool = true, _ evidence:
     @Test(arguments: [
         ("xcode.derivedData.x", CleanupKind.xcodeBuild), ("project.derivedData.x", .xcodeBuild),
         ("project.artifact.x", .projectOutput), ("project.nodeModules.x", .projectOutput),
+        ("work.app.x", .appCopies), ("work.media.x", .media),
         ("simulator.x", .simulators), ("devicesupport.x", .simulators), ("runtime.x", .simulators),
         ("caches.x", .appCaches), ("logs.old", .appCaches),
         ("general.x", .devTools),

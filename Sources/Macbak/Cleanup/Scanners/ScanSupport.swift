@@ -20,6 +20,12 @@ struct ScanContext: Sendable {
     var environment = WorkEnvironment()
     /// The folders a person approved as choices (`UserRuleStore`), as read when the scan started.
     var userRules: Set<String> = []
+    /// The programs an earlier scan this session saw holding a rule's folder open, by row id (`CleanupCoordinator.heldBy`).
+    var heldBefore: [String: [String]] = [:]
+    /// The names of the processes running when the scan started; nil when they could not be read.
+    var runningNames: Set<String>?
+    /// When each process running at the scan started, from the same reading: a holder's pid is tied to its launch by it.
+    var processStarts: [Int32: Date] = [:]
 }
 
 enum ScanSupport {
@@ -62,10 +68,18 @@ enum ScanSupport {
         return paths.contains { open.anyOpen(under: $0.path(percentEncoded: false)) }
     }
 
-    /// The programs holding any of `paths` open, for a row's reason: each once, sorted, at most three.
-    static func holders(_ context: ScanContext, _ paths: [URL]) -> [String] {
+    /// The programs holding any of `paths` open, for a row's reason: each once, sorted, at most `limit`. With no limit,
+    /// every one, a nameless one as `OpenFiles.unnamed`: what a guard is built from must leave none out.
+    static func holders(_ context: ScanContext, _ paths: [URL], limit: Int? = 3) -> [String] {
         guard let open = context.openFiles else { return [] }
-        return Array(Set(paths.flatMap { open.holders(under: $0.path(percentEncoded: false)) }).sorted().prefix(3))
+        let names = Set(paths.flatMap { open.holders(under: $0.path(percentEncoded: false), keepUnnamed: limit == nil) }).sorted()
+        return limit.map { Array(names.prefix($0)) } ?? names
+    }
+
+    /// The processes holding any of `paths` open, each once.
+    static func holderPIDs(_ context: ScanContext, _ paths: [URL]) -> [Int32] {
+        guard let open = context.openFiles else { return [] }
+        return Set(paths.flatMap { open.holderPIDs(under: $0.path(percentEncoded: false)) }).sorted()
     }
 
     /// "~/dev/project" for row details.

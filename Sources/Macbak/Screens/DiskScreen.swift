@@ -32,6 +32,9 @@ struct DiskScreen: View {
                     ExploreCard(phase: cleanup.explorer.phase)
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
+                SpaceMapCard(map: cleanup.spaceMap, measuring: cleanup.measuringSpace, used: system.disk?.used, rows: candidates) {
+                    Task { await cleanup.measureSpace() }
+                }
                 trashRow
             }
             // Only the card's arrival and departure animate; its progress changes every few seconds and snaps, so the
@@ -117,6 +120,9 @@ struct DiskScreen: View {
             if let text = Self.denialText(cleanup.readFailures) {
                 Text(text).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
+            if let text = Self.swapText(system.memory?.swapUsed) {
+                Text(text).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
         }
     }
 
@@ -146,6 +152,12 @@ struct DiskScreen: View {
     static func denialText(_ failures: [String]) -> String? {
         guard !failures.isEmpty else { return nil }
         return "권한이 없어 읽지 못한 곳 \(failures.count)곳 · macOS 개인정보 보호 때문이면 전체 디스크 접근 권한을 줄 때 봅니다"
+    }
+
+    /// Swap is disk space too, and only a restart gives it back; nil below 1 GB or when memory could not be read.
+    nonisolated static func swapText(_ used: UInt64?) -> String? {
+        guard let used, used >= 1_000_000_000 else { return nil }
+        return "디스크의 스왑 \(Int64(used).diskText) · Mac을 다시 시작하면 비워집니다"
     }
 
     /// What the scan found this Mac is used for, in one line; nil before a scan or when nothing was found.
@@ -219,5 +231,89 @@ struct DiskScreen: View {
             await ai.wake()
             await storage.scan(using: ai)
         }
+    }
+}
+
+/// Where the disk's space went, measured from the top when a person asks: folders of 1 GB or more, largest first, each
+/// with how much of it the list below offers and a link to look at it in Finder. Shown only.
+struct SpaceMapCard: View {
+    let map: SpaceMap?
+    let measuring: Bool
+    /// The disk card's "사용 중", for the same volume.
+    let used: Int64?
+    let rows: [CleanupCandidate]
+    let measure: () -> Void
+    @State private var open: Set<String> = []
+
+    static let threshold: Int64 = 1_000_000_000
+
+    static let info = "홈 폴더와 ~/Library 일부(개발 도구·캐시·로그·앱 지원 폴더), 응용 프로그램, macOS가 이 계정에 준 임시 공간을 파일 크기로 잽니다. "
+        + "데스크톱·문서·다운로드·사진·음악·동영상·휴지통, 다른 앱의 컨테이너, 메일·메시지, 클라우드 폴더는 열지 않습니다. "
+        + "APFS는 같은 블록을 여러 파일이 나눠 쓸 수 있어, 잰 합은 디스크가 세는 '사용 중'과 다를 수 있습니다. 여기서는 아무것도 지우지 않습니다."
+
+    /// The line under the list: the volume's own count and the measured sum, side by side, never subtracted.
+    nonisolated static func summary(_ map: SpaceMap, used: Int64?) -> String {
+        let measured = (map.lowerBound ? "≥ " : "") + map.measured.diskText
+        return (used.map { "디스크 사용 중 \($0.diskText) · " } ?? "") + "잰 곳 합 \(measured)"
+            + (map.lowerBound ? " · 시간이 다 돼 일부는 덜 셌습니다" : "")
+    }
+
+    var body: some View {
+        Card {
+            CardHeader("공간 지도", symbol: "square.grid.3x3", info: Self.info) {
+                if measuring {
+                    ProgressView().controlSize(.small)
+                    Text("재는 중…").font(.callout).foregroundStyle(.secondary)
+                } else {
+                    Button(map == nil ? "어디에 쓰였는지 재기" : "다시 재기", action: measure).glassAction()
+                }
+            }
+            if let map {
+                let big = map.roots.filter { $0.bytes >= Self.threshold }
+                VStack(spacing: 0) {
+                    ForEach(big) { node in
+                        line(node, depth: 0)
+                        if open.contains(node.id) {
+                            ForEach(node.children.filter { $0.bytes >= Self.threshold }) { child in line(child, depth: 1) }
+                        }
+                        if node.id != big.last?.id { Divider() }
+                    }
+                }
+                Text(Self.summary(map, used: used)).font(.caption).foregroundStyle(.secondary)
+            } else if !measuring {
+                Text("어느 폴더가 공간을 차지하는지 위에서부터 잽니다. 1~3분 걸리고, 그동안 다른 검사는 기다립니다.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func line(_ node: SpaceMap.Node, depth: Int) -> some View {
+        let offered = SpaceMap.offered(under: node, rows)
+        let opens = depth == 0 && node.children.contains { $0.bytes >= Self.threshold }
+        return HStack(spacing: 10) {
+            if opens {
+                Button {
+                    if open.contains(node.id) { open.remove(node.id) } else { open.insert(node.id) }
+                } label: {
+                    Image(systemName: open.contains(node.id) ? "chevron.down" : "chevron.right").font(.footnote.weight(.semibold))
+                }
+                .buttonStyle(.borderless)
+                .frame(width: 14)
+                .accessibilityLabel(open.contains(node.id) ? "\(node.name) 접기" : "\(node.name) 펼치기")
+            } else {
+                Color.clear.frame(width: 14, height: 1)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(node.name).font(depth == 0 ? .body.weight(.medium) : .callout)
+                DetailWithPath(detail: "", location: node.url)
+            }
+            .padding(.leading, CGFloat(depth) * 20)
+            Spacer(minLength: 12)
+            if offered > 0 {
+                Text("정리 후보 \(offered.diskText)").font(.callout).foregroundStyle(.secondary)
+            }
+            Text((node.lowerBound ? "≥ " : "") + node.bytes.diskText).font(.body.monospacedDigit())
+        }
+        .padding(.vertical, 8)
     }
 }
