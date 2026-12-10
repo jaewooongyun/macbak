@@ -71,48 +71,43 @@ AI 활동 화면은 도구별 CPU 사용량과 세션, 켠 계정의 사용량�
 
 Apple silicon Mac과 macOS 14 이상이 필요합니다. Liquid Glass 디자인은 macOS 26 이상에서 보입니다. 기기 AI는 macOS 26 이상에서 Apple Intelligence를 쓸 수 있을 때만 동작합니다.
 
+### 터미널에서 git으로 설치
+
+Xcode 26 이상이 있어야 합니다. 앱 아이콘과 Liquid Glass 화면을 빌드하는 데 씁니다. 저장소를 받아 그 자리에서 빌드하고 Applications 폴더에 넣습니다.
+
+```bash
+git clone https://github.com/jaewooongyun/macbak.git ~/macbak
+cd ~/macbak
+bash scripts/build-app.sh                # dist/Macbak.app 빌드 (처음에는 몇 분 걸립니다)
+rm -rf /Applications/Macbak.app
+ditto dist/Macbak.app /Applications/Macbak.app
+open /Applications/Macbak.app
+```
+
+새 버전은 받아 둔 폴더에서 다시 빌드해 바꿉니다.
+
+```bash
+cd ~/macbak
+git pull
+bash scripts/build-app.sh
+pgrep -x Macbak >/dev/null && osascript -e 'tell application id "local.roomloop.native" to quit'
+rm -rf /Applications/Macbak.app
+ditto dist/Macbak.app /Applications/Macbak.app
+open /Applications/Macbak.app
+```
+
+- 이렇게 빌드한 앱은 배포용 인증서가 아닌 임시 서명(ad-hoc)으로 서명되어 앱 안에서 업데이트를 확인하지 않습니다. 새 버전은 위처럼 `git pull` 뒤 다시 빌드합니다.
+- 이 Mac에서 만든 앱이라 처음 열 때 "그래도 열기"를 누를 필요가 없습니다.
+- 다시 빌드하면 서명이 바뀌어, macOS가 Finder나 브라우저 제어 같은 권한을 다시 물을 수 있습니다.
+- DMG 파일이 필요하면 빌드한 뒤 `bash scripts/make-dmg.sh`로 `dist/Macbak-<버전>.dmg`를 만듭니다.
+
 ### DMG로 설치
 
 1. [Releases](../../releases/latest)에서 `Macbak-<버전>.dmg`를 받습니다.
 2. DMG를 열어 Macbak을 Applications 폴더로 끌어 놓습니다.
 3. 공증하지 않은 앱이라 처음 열 때 macOS가 막습니다. 시스템 설정의 개인정보 보호 및 보안에서 "그래도 열기"를 누릅니다.
 
-### 터미널로 설치
-
-터미널에 아래를 붙여 넣으면 최신 릴리스의 DMG를 받아 Applications 폴더에 넣고 엽니다. 이미 설치돼 있으면 끄고 새 버전으로 바꿉니다.
-
-```bash
-# 1. 최신 릴리스의 DMG를 받습니다
-url=$(curl -fsSL https://api.github.com/repos/jaewooongyun/macbak/releases/latest \
-  | grep -o '"browser_download_url": *"[^"]*\.dmg"' | head -1 | cut -d'"' -f4)
-curl -fL "$url" -o /tmp/Macbak.dmg
-
-# 2. 켜져 있으면 끄고, DMG를 붙여 앱을 Applications에 복사한 뒤 뗍니다
-pgrep -x Macbak >/dev/null && osascript -e 'tell application id "local.roomloop.native" to quit'
-mnt=$(mktemp -d)
-hdiutil attach /tmp/Macbak.dmg -nobrowse -readonly -mountpoint "$mnt" -quiet
-rm -rf /Applications/Macbak.app
-ditto "$mnt/Macbak.app" /Applications/Macbak.app
-hdiutil detach "$mnt" -quiet
-rm /tmp/Macbak.dmg
-
-# 3. 엽니다
-open /Applications/Macbak.app
-```
-
-`curl`로 받은 파일에는 macOS의 격리 표시가 붙지 않습니다. 그래서 DMG로 설치할 때 거치는 "그래도 열기" 단계 없이 바로 열립니다. 같은 명령을 다시 실행하면 그때의 최신 버전으로 바뀝니다.
-
-### 업데이트와 소스 빌드
-
-설치한 뒤의 업데이트는 앱 안에서 받습니다. 0.1.0은 업데이트 기능이 없어서 새 버전을 한 번 직접 받아야 합니다.
-
-소스에서 빌드한 앱은 업데이트를 확인하지 않습니다.
-
-```bash
-bash scripts/build-app.sh    # dist/Macbak.app 빌드
-bash scripts/make-dmg.sh     # dist/Macbak-<버전>.dmg 만들기
-open dist/Macbak.app
-```
+DMG로 설치한 앱은 그다음 업데이트를 앱 안에서 받습니다. 0.1.0은 업데이트 기능이 없어서 새 버전을 한 번 직접 받아야 합니다.
 
 ## 개인정보
 
