@@ -269,6 +269,9 @@ enum ScanReport {
         var lines = ["스왑: " + (DiskScreen.swapText(swap) ?? (swap == nil ? "읽지 못함" : "1 GB 미만"))]
         guard let map else { return lines + ["공간 지도: 재지 않음"] }
         lines.append("공간 지도: " + (seconds.map { String(format: "%.1f초", $0) } ?? "") + " · " + SpaceMapCard.summary(map, used: used))
+        func count(_ nodes: [SpaceMap.Node]) -> Int { nodes.reduce(0) { $0 + 1 + count($1.children) } }
+        func deepest(_ nodes: [SpaceMap.Node]) -> Int { nodes.map { 1 + deepest($0.children) }.max() ?? 0 }
+        lines.append("공간 지도 칸: \(count(map.roots))개 · 깊이 \(deepest(map.roots))단계")
         for node in map.roots where node.bytes >= SpaceMapCard.threshold {
             let offered = SpaceMap.offered(under: node, rows)
             lines.append("  \(node.lowerBound ? "≥" : "")\(node.bytes.diskText)\t\(node.name)" + (offered > 0 ? "\t정리 후보 \(offered.diskText)" : "")

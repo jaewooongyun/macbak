@@ -29,14 +29,6 @@ import Testing
         #expect(swapOnly.hasPrefix("스왑"))
     }
 
-    @Test func aGapInThePressureSamplesStartsANewLine() {
-        let start = Date(timeIntervalSinceReferenceDate: 0)
-        let times: [TimeInterval] = [0, 30, 60, 600, 630]  // a sleep between 60 s and 600 s
-        let samples = times.enumerated().map { PressureSample(id: $0.offset, date: start.addingTimeInterval($0.element), share: 0.3, level: .normal) }
-        #expect(MemoryChart.segments(samples, gap: 60).map(\.segment) == [0, 0, 0, 1, 1])
-        #expect(MemoryChart.segments([], gap: 60).isEmpty)
-    }
-
     @Test func eachRingShowsItsOwnValue() {
         let sample = VitalSample(cpu: 0.2, gpu: nil, memory: 0.45)
         #expect(sample.value(of: .cpu) == 0.2 && sample.value(of: .gpu) == nil && sample.value(of: .memory) == 0.45)

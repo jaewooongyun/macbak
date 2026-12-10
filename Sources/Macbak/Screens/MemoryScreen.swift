@@ -25,15 +25,8 @@ struct MemoryScreen: View {
             VStack(spacing: Theme.gutter) {
                 if let memory = system.memory {
                     compositionCard(memory).riseIn(0)
+                    MemoryMapCard(apps: system.running, simulators: simulators ?? [], machines: system.machines).riseIn(1)
                     LiquidGrid(minimumColumnWidth: 260, maximumColumns: 3) {
-                        Card {
-                            CardHeader("메모리 압력", symbol: "chart.xyaxis.line", info: MemoryChart.info) {
-                                Text(system.pressureSpanText).font(.callout).foregroundStyle(.secondary)
-                            }
-                            MemoryChart().frame(minHeight: 200)
-                        }
-                        .riseIn(1)
-                        .gridSpan(2)
                         if Self.showsSimulators(environment, simulators) {
                             simulatorCard.riseIn(4).gridSpan(2)
                         }
@@ -498,81 +491,3 @@ struct AppUsageList: View {
     }
 }
 
-/// Memory pressure over the last half hour, a sample every 30 seconds. Pressure rather than use: macOS fills memory
-/// on purpose, so a used-memory line sits at the top; pressure says whether that costs anything.
-/// - Note: Time on the x axis, so a sleep or a stalled poll shows as a gap; the line changes twice a minute.
-struct MemoryChart: View {
-    @Environment(SystemMonitor.self) private var system
-    @State private var selectedDate: Date?
-
-    static let info = "macOS가 메모리를 얼마나 빠듯하게 보는지를 30초마다 기록합니다. 사용량은 macOS가 일부러 채워 두어 늘 높게 보이므로, 메모리가 정말 모자란지는 압력으로 봅니다."
-
-    var body: some View {
-        // Up to now, not to the newest sample: after a long sleep the old half hour is gone, not shown as recent.
-        let end = Date.now
-        let start = end.addingTimeInterval(-system.pressureSpan)
-        let samples = system.pressureHistory.filter { $0.date >= start }
-        let segments = Self.segments(samples, gap: system.pressureSpan / Double(SystemMonitor.historyCapacity) * 2)
-        let lengths = Dictionary(segments.map { ($0.segment, 1) }, uniquingKeysWith: +)
-        let selected = selectedDate.flatMap { date in
-            segments.map(\.sample).min { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }
-        }
-
-        Chart {
-            ForEach(segments, id: \.sample.id) { point in
-                LineMark(x: .value("시각", point.sample.date), y: .value("압력", point.sample.share * 100), series: .value("구간", point.segment))
-                    .foregroundStyle(.blue)
-                    .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round))
-                // The newest sample as a dot, and any sample a gap left alone, which has no line to draw.
-                if point.sample.id == samples.last?.id || lengths[point.segment] == 1 {
-                    PointMark(x: .value("시각", point.sample.date), y: .value("압력", point.sample.share * 100))
-                        .foregroundStyle(.blue)
-                        .symbolSize(30)
-                }
-            }
-            if let selected {
-                RuleMark(x: .value("시각", selected.date))
-                    .foregroundStyle(.secondary)
-                    .annotation(position: .top, overflowResolution: .init(x: .fit, y: .disabled)) {
-                        Text(Self.label(selected))
-                            .font(.callout.monospacedDigit())
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .floatingGlass(in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    }
-            }
-        }
-        // Fixed on both axes: the last half hour, 0 to 100%.
-        .chartXScale(domain: start...end)
-        .chartYScale(domain: 0...100)
-        .chartXAxis(.hidden)
-        .chartYAxis {
-            AxisMarks(position: .leading, values: [0, 50, 100]) { value in
-                AxisGridLine()
-                AxisValueLabel {
-                    if let percent = value.as(Double.self) { Text(percent.percentText).font(.callout) }
-                }
-            }
-        }
-        .chartXSelection(value: $selectedDate)
-        .overlay {
-            if samples.isEmpty { Text("재는 중").font(.callout).foregroundStyle(.secondary) }
-        }
-        .accessibilityLabel("메모리 압력 변화")
-        .accessibilityValue(samples.last.map(Self.label) ?? "재는 중")
-    }
-
-    /// Each sample with the stretch it belongs to; a pause longer than `gap` starts a new one, so the line breaks there.
-    nonisolated static func segments(_ samples: [PressureSample], gap: TimeInterval) -> [(sample: PressureSample, segment: Int)] {
-        var segment = 0
-        return samples.enumerated().map { index, sample in
-            if index > 0, sample.date.timeIntervalSince(samples[index - 1].date) > gap { segment += 1 }
-            return (sample, segment)
-        }
-    }
-
-    private static func label(_ sample: PressureSample) -> String {
-        [(sample.share * 100).percentText, sample.level?.shortTitle, sample.date.formatted(date: .omitted, time: .shortened)]
-            .compactMap(\.self).joined(separator: " · ")
-    }
-}

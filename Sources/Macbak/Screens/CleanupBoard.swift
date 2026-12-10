@@ -408,6 +408,16 @@ final class CleanupRunner {
 /// the real run ticking off each item as it is deleted or skipped.
 /// - Note: When rows come or go, or their verdicts change, the ticks the person left stay and only new or newly ready
 ///   rows start ticked; see `kept` and `reselect`.
+/// What a board's head reads of its ticks, and the one way it may change them: through the board's own rules.
+struct BoardSelection {
+    let selectedBytes: Int64
+    let selected: Set<String>
+    /// Ticks may change now: no clean-up panel on this screen and the runner idle.
+    let enabled: Bool
+    /// Ticks (`true`) or unticks rows; answers why a row was not ticked, by id.
+    let choose: @MainActor ([CleanupCandidate], Bool) -> [String: String]
+}
+
 struct CleanupBoard<Header: View>: View {
     let candidates: [CleanupCandidate]
     let title: String
@@ -419,7 +429,7 @@ struct CleanupBoard<Header: View>: View {
     let refresh: @MainActor ([String]) async -> Void
     /// Called after a run, so the owner can scan again and show what is left.
     var onFinished: () -> Void = {}
-    let header: (_ selectedBytes: Int64) -> Header
+    let header: (_ selection: BoardSelection) -> Header
 
     private struct Pending: Identifiable {
         let id = UUID()
@@ -437,6 +447,10 @@ struct CleanupBoard<Header: View>: View {
     @State private var expanded: Set<String> = []
     /// The kinds listing all their rows, past the first `pageSize`.
     @State private var showingAll: Set<String> = []
+    /// What each row a person ticked would delete, as it was when ticked: a later scan that changed it unticks it.
+    @State private var tickedTargets: [String: [CleanupTarget]] = [:]
+    /// Why some ticks were taken back when "정리…" was pressed.
+    @State private var untickedNotice: String?
 
     /// A group longer than this starts folded when nothing in it can be ticked.
     private static var foldAbove: Int { 6 }
@@ -445,7 +459,7 @@ struct CleanupBoard<Header: View>: View {
 
     init(candidates: [CleanupCandidate], title: String, origin: Screen, scanning: Bool = false,
          refresh: @escaping @MainActor ([String]) async -> Void, onFinished: @escaping () -> Void = {},
-         @ViewBuilder header: @escaping (_ selectedBytes: Int64) -> Header) {
+         @ViewBuilder header: @escaping (_ selection: BoardSelection) -> Header) {
         self.candidates = candidates
         self.title = title
         self.origin = origin
@@ -470,11 +484,59 @@ struct CleanupBoard<Header: View>: View {
     private var selectedItems: [CleanupCandidate] { remaining.filter { selected.contains($0.id) && $0.isSelectable } }
     private var selectedBytes: Int64 { selectedItems.reduce(0) { $0 + $1.bytes } }
 
+    private var selection: BoardSelection {
+        BoardSelection(selectedBytes: selectedBytes, selected: selected, enabled: panel == nil && !runner.isBusy) { rows, on in
+            choose(rows, on)
+        }
+    }
+
+    /// The one change a board's head may make to the ticks, checked when it is made: nothing while a clean-up runs or
+    /// shows here, only rows that may be ticked now, and none whose paths cross a row already ticked (a run would refuse
+    /// both).
+    private func choose(_ rows: [CleanupCandidate], _ on: Bool) -> [String: String] {
+        guard panel == nil, !runner.isBusy else { return Dictionary(rows.map { ($0.id, "정리하는 중이라 바꿀 수 없습니다") }, uniquingKeysWith: { a, _ in a }) }
+        let before = selected
+        let (next, refused) = Self.chosen(rows, on: on, selected: selected, current: remaining)
+        withAnimation(reduceMotion ? nil : .smooth) { selected = next }
+        for row in rows {
+            // Only a tick made now records what it would delete: an earlier tick keeps what the person saw then.
+            if on, !before.contains(row.id), next.contains(row.id), let now = remaining.first(where: { $0.id == row.id }) {
+                tickedTargets[row.id] = now.targets
+            }
+            if !on { tickedTargets[row.id] = nil }
+        }
+        return refused
+    }
+
+    /// The ticks after a head asked to tick or untick `rows`, and why any was not ticked.
+    nonisolated static func chosen(_ rows: [CleanupCandidate], on: Bool, selected: Set<String>,
+                       current: [CleanupCandidate]) -> (selected: Set<String>, refused: [String: String]) {
+        guard on else { return (selected.subtracting(rows.map(\.id)), [:]) }
+        let byID = Dictionary(current.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var next = selected, refused: [String: String] = [:]
+        for row in rows {
+            if next.contains(row.id) { continue }
+            guard let now = byID[row.id], now.isSelectable else { refused[row.id] = "지금은 고를 수 없습니다"; continue }
+            let others = current.filter { next.contains($0.id) && $0.id != now.id }.flatMap { $0.targets.map { ProjectDiscovery.key($0.path) } }
+            if CleanupCoordinator.clashes(now, others) { refused[row.id] = "고른 다른 항목과 경로가 겹칩니다"; continue }
+            next.insert(now.id)
+        }
+        return (next, refused)
+    }
+
+    /// Ticked rows whose targets a later scan changed: what the person saw when ticking is not what would go now.
+    nonisolated static func changedSinceTicked(_ items: [CleanupCandidate], ticked: [String: [CleanupTarget]]) -> [CleanupCandidate] {
+        items.filter { item in ticked[item.id].map { $0 != item.targets } ?? false }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                header(selectedBytes).riseIn(0)
+                header(selection).riseIn(0)
                 intro.riseIn(1)
+                if let untickedNotice {
+                    Text(untickedNotice).font(.callout).foregroundStyle(.secondary)
+                }
                 if let mine, let report = mine.report, mine.panel == nil {
                     resultBanner(report, settleText: mine.settleText).transition(.move(edge: .top).combined(with: .opacity))
                 }
@@ -811,7 +873,18 @@ struct CleanupBoard<Header: View>: View {
             run: panel,
             wording: Self.wording(settling: runner.isSettling, rescanning: mine?.isRescanning == true),
             total: { Int64($0).diskText },
-            start: { pending = Pending(items: selectedItems) },
+            start: {
+                // A tick whose row a scan changed since is taken back, to be looked at again.
+                let changed = Self.changedSinceTicked(selectedItems, ticked: tickedTargets)
+                if !changed.isEmpty {
+                    selected.subtract(changed.map(\.id))
+                    for row in changed { tickedTargets[row.id] = nil }
+                    untickedNotice = "다시 검사해 지울 대상이 바뀐 \(changed.count)개는 체크를 풀었습니다. 확인하고 다시 고르세요."
+                    return
+                }
+                untickedNotice = nil
+                pending = Pending(items: selectedItems)
+            },
             close: {
                 runner.closePanel(origin)
                 onFinished()
@@ -848,9 +921,10 @@ struct CleanupBoard<Header: View>: View {
         Binding(
             get: { selected.contains(id) },
             set: { isOn in
-                withAnimation(reduceMotion ? nil : .smooth) {
-                    if isOn { selected.insert(id) } else { selected.remove(id) }
-                }
+                // The list's ticks go through the same checks as the map's: a row crossing one already ticked is not.
+                guard let row = remaining.first(where: { $0.id == id }) else { return }
+                let refused = choose([row], isOn)
+                if let reason = refused[id] { untickedNotice = "\(row.name): \(reason)" }
             }
         )
     }
@@ -868,7 +942,8 @@ struct ConfirmCleanupSheet: View {
 
     var body: some View {
         let total = items.reduce(Int64(0)) { $0 + $1.bytes }
-        let review = items.filter { $0.verdict.status == .review }.count
+        // Rows never ticked to begin with: ones to look at, and ones only a person picks (app copies, recordings).
+        let review = items.filter { !$0.isPreselected }.count
         VStack(alignment: .leading, spacing: 16) {
             Label("\(items.count)개를 지웁니다", systemImage: "trash")
                 .font(.title2.weight(.semibold))
@@ -877,7 +952,7 @@ struct ConfirmCleanupSheet: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if review > 0 {
-                StatusTag(title: "\(CleanupStatus.review.title) \(review)개 포함. 내용을 확인했는지 다시 봐 주세요", symbol: CleanupStatus.review.symbol, tint: CleanupStatus.review.tint)
+                StatusTag(title: "직접 확인할 항목 \(review)개 포함. 내용을 확인했는지 다시 봐 주세요", symbol: CleanupStatus.review.symbol, tint: CleanupStatus.review.tint)
                     .font(.callout)
             }
             ScrollView {

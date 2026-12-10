@@ -98,8 +98,16 @@ import Testing
     @Test func theSummaryShowsBothCountsWithoutSubtracting() {
         var map = SpaceMap(measuredAt: .now)
         map.roots = [SpaceMap.Node(url: URL(fileURLWithPath: "/h/dev"), bytes: 125_000_000_000)]
-        #expect(SpaceMapCard.summary(map, used: 548_000_000_000) == "디스크 사용 중 548 GB · 잰 곳 합 125 GB")
+        #expect(SpaceMapCard.summary(map, used: 548_000_000_000) == "디스크 사용 중 548 GB · 지도에 담긴 크기 125 GB")
         map.roots[0].lowerBound = true
-        #expect(SpaceMapCard.summary(map, used: nil) == "잰 곳 합 ≥ 125 GB · 시간이 다 돼 일부는 덜 셌습니다")
+        #expect(SpaceMapCard.summary(map, used: nil) == "지도에 담긴 크기 ≥ 125 GB · 시간이 다 돼 일부만 담았습니다")
+    }
+
+    /// The private places are told without case: a lowercase `documents` is the same protected folder.
+    @Test func privatePlacesAreToldWithoutCase() {
+        #expect(SpaceMap.skippedTop.contains("documents"))
+        #expect(SpaceMap.isPrivateSupport("addressbook") && SpaceMap.isPrivateSupport("COM.APPLE.x"))
+        #expect(SpaceMap.isGuarded(URL(fileURLWithPath: "/h/library/containers")))
+        #expect(SpaceMap.isGuarded(URL(fileURLWithPath: "/h/pics/Old.PHOTOSLIBRARY")))
     }
 }

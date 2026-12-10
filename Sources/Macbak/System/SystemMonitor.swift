@@ -447,11 +447,6 @@ final class SystemMonitor {
     /// How long the pressure graph spans when full.
     var pressureSpan: TimeInterval { Double((interval * pressureEvery * Self.historyCapacity).components.seconds) }
 
-    var pressureSpanText: String {
-        let seconds = Int(pressureSpan)
-        return seconds >= 60 ? "최근 \(seconds / 60)분" : "최근 \(seconds)초"
-    }
-
     private func poll() {
         tick += 1
         let read = sampleMemory()

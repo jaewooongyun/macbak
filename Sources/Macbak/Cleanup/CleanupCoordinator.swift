@@ -86,6 +86,10 @@ final class CleanupCoordinator {
     /// Where the disk's space went, from the last time a person asked (`measureSpace`); nil before.
     private(set) var spaceMap: SpaceMap?
     private(set) var measuringSpace = false
+    /// When a clean-up last deleted rows, so the map can say it was measured before that.
+    private(set) var lastCleanup: Date?
+    /// No map, or one older than an hour: the disk screen measures again after its scans.
+    var isSpaceStale: Bool { scansDisk && (spaceMap.map { now().timeIntervalSince($0.measuredAt) > 3_600 } ?? true) }
     /// The measurement in progress, which the expanded scan waits for and which waits for it: two walks of the home at
     /// once slowed each other until the scan's budget ran out (2026-12-09).
     @ObservationIgnored private var spaceTask: Task<Void, Never>?
@@ -597,6 +601,7 @@ final class CleanupCoordinator {
 
     /// Drops rows a clean-up deleted, so lists are right without a full rescan.
     func forget(_ ids: Set<String>) {
+        if !ids.isEmpty { lastCleanup = now() }
         for area in Area.allCases { candidates[area]?.removeAll { ids.contains($0.id) } }
         // The leftover rows are listed again from here after each usual scan (`unclash`).
         leftoverRows.removeAll { ids.contains($0.id) }

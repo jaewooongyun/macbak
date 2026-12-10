@@ -5,8 +5,6 @@ struct GlanceScreen: View {
     @Environment(SystemMonitor.self) private var system
     @Environment(AIMonitor.self) private var ai
     @Environment(AIUsage.self) private var usage
-    @Environment(AIStorage.self) private var storage
-    @Environment(CleanupCoordinator.self) private var cleanup
     @Environment(AppNavigation.self) private var navigation
     @Environment(\.openSettings) private var openSettings
     /// Opens a screen, growing it out of the tapped tile's frame.
@@ -39,11 +37,6 @@ struct GlanceScreen: View {
                 Text("/ \(memory.physical.memoryText)").font(.callout).foregroundStyle(.secondary)
             }
             MeterBar(fraction: memory.usedFraction, tint: memory.pressure?.tint ?? .blue)
-            // What fills it: the compressed share is memory macOS squeezed, swap is what went to disk.
-            Text(["사용 \((memory.usedFraction * 100).percentText)", "압축 \(memory.compressed.memoryText)",
-                  memory.swapUsed > 0 ? "스왑 \(memory.swapUsed.memoryText)" : nil].compactMap(\.self).joined(separator: " · "))
-                .font(.callout)
-                .foregroundStyle(.secondary)
         }
     }
 
@@ -55,20 +48,7 @@ struct GlanceScreen: View {
                 Text("남음 · 전체 \(disk.total.diskText)").font(.callout).foregroundStyle(.secondary)
             }
             MeterBar(fraction: disk.usedFraction, tint: .blue)
-            Text("사용 \((disk.usedFraction * 100).percentText)").font(.callout).foregroundStyle(.secondary)
-            if let ready = readyBytes {
-                Text("\(CleanupStatus.ready.title) \(ready.diskText)").font(.callout).foregroundStyle(.secondary)
-            }
         }
-    }
-
-    /// The disk screen's "지워도 되는 것" total, from the same rows its group head counts; nil before a scan or when none.
-    private var readyBytes: Int64? {
-        // Either scan alone counts: the AI storage scan runs apart from the disk's, as the sidebar's number reads both.
-        let bytes = CleanupCandidate.merged(cleanup, storage)
-            .filter { $0.verdict.status == .ready && !$0.targets.isEmpty }
-            .reduce(Int64(0)) { $0 + $1.bytes }
-        return bytes > 0 ? bytes : nil
     }
 
     private var aiTile: some View {

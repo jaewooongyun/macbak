@@ -195,7 +195,8 @@ extension CleanupCandidate {
     /// has one, and the disk summary counts only rows with something to delete.
     static let samples: [CleanupCandidate] = {
         let checked = Evidence(verified: true, inUse: false, regenerable: true)
-        let nowhere = [CleanupTarget(path: URL(fileURLWithPath: "/nonexistent/sample/b"), root: URL(fileURLWithPath: "/nonexistent/sample"), identity: nil, action: .removeItem)]
+        // Each under the sample space map's `Developer`, so the map shows them on its tiles.
+        let folder = URL(fileURLWithPath: "/nonexistent/sample/Developer")
         func gb(_ value: Double) -> Int64 { Int64(value * 1_000_000_000) }
         func with(_ change: (inout Evidence) -> Void) -> Evidence {
             var e = checked
@@ -216,7 +217,7 @@ extension CleanupCandidate {
             CleanupCandidate(id: "caches.sample.browser", name: "매일 쓰는 브라우저 캐시", detail: "Chrome · 사용 빈도가 높음", symbol: "arrow.clockwise", bytes: gb(2.4), evidence: with { $0.frequentlyRecreated = true }),
         ].map { sample in
             var sample = sample
-            sample.targets = nowhere
+            sample.targets = [CleanupTarget(path: folder.appending(path: sample.id), root: folder, identity: nil, action: .removeItem)]
             return sample
         }
     }()
@@ -229,7 +230,7 @@ extension CleanupCandidate {
             var evidence = Evidence(verified: true, inUse: false, regenerable: true)
             evidence.userData = true
             evidence.userDataReason = reason
-            let path = URL(fileURLWithPath: "/nonexistent/sample/" + id)
+            let path = URL(fileURLWithPath: "/nonexistent/sample/dev/demo/" + id)
             var row = CleanupCandidate(id: id, name: name, detail: detail, symbol: symbol, bytes: gb(size), evidence: evidence,
                                        targets: [CleanupTarget(path: path, root: path.deletingLastPathComponent(), identity: nil, action: .removeItem)])
             row.kind = kind
@@ -258,14 +259,16 @@ extension CleanupCandidate {
     /// a tool command, and enough protected rows for the group to fold. Targets point nowhere real.
     static let generalSamples: [CleanupCandidate] = {
         let checked = Evidence(verified: true, inUse: false, regenerable: true)
-        let nowhere = [CleanupTarget(path: URL(fileURLWithPath: "/nonexistent/sample/a"), root: URL(fileURLWithPath: "/nonexistent/sample"), identity: nil, action: .removeItem)]
+        // Each under the sample space map's `.cache`.
+        let folder = URL(fileURLWithPath: "/nonexistent/sample/.cache")
         func gb(_ value: Double) -> Int64 { Int64(value * 1_000_000_000) }
         func row(_ id: String, _ name: String, _ detail: String, _ symbol: String, _ size: Double, _ change: (inout Evidence) -> Void = { _ in },
                  ai: String? = nil, command: String? = nil, trusted: Bool = false) -> CleanupCandidate {
             var evidence = checked
             change(&evidence)
             var candidate = CleanupCandidate(id: "general.sample." + id, name: name, detail: detail, symbol: symbol, bytes: gb(size),
-                                             evidence: evidence, targets: nowhere)
+                                             evidence: evidence,
+                                             targets: [CleanupTarget(path: folder.appending(path: id), root: folder, identity: nil, action: .removeItem)])
             candidate.aiEvidence = ai
             candidate.toolCommand = command
             candidate.trusted = trusted
