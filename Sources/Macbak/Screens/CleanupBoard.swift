@@ -780,7 +780,7 @@ struct CleanupBoard<Header: View>: View {
                         Color.clear.frame(width: 14, height: 1)
                         Image(systemName: item.symbol).font(.title3).foregroundStyle(.secondary).frame(width: 28)
                         Text(item.name).font(.callout.weight(.medium)).lineLimit(1)
-                        Text(item.verdict.reason).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                        Text(item.reasonText).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
                         Spacer(minLength: 8)
                         Text((item.lowerBound ? "≥ " : "") + item.bytes.diskText).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                     }
@@ -961,7 +961,7 @@ private struct RuleAsk: View {
                     .glassAction()
                     .disabled(approving)
                 if refused {
-                    Text("정리하는 중이거나 규칙 파일을 쓸 수 없어 바꾸지 못했습니다.").font(.callout).foregroundStyle(.secondary)
+                    Text(cleanup.approvalRefusals[item.id] ?? "정리하는 중이거나 규칙 파일을 쓸 수 없어 바꾸지 못했습니다.").font(.callout).foregroundStyle(.secondary)
                 }
             }
         case .kept(let evidence)?:
@@ -1032,7 +1032,7 @@ struct CandidateRow: View {
                 Text(item.detail).font(.callout).foregroundStyle(.secondary)
                 // Every ready row shares one reason, which the board's ⓘ states.
                 if showsReason && item.verdict.status != .ready {
-                    Text(item.verdict.reason).font(.callout).foregroundStyle(.secondary)
+                    Text(item.reasonText).font(.callout).foregroundStyle(.secondary)
                 }
                 if let command = item.toolCommand { CommandChip(command: command) }
                 if let input = item.askInput { RuleAsk(item: item, input: input) }
@@ -1044,7 +1044,7 @@ struct CandidateRow: View {
         .padding(.vertical, 12)
         .background(Theme.rowShape.fill(.quaternary.opacity(hovering && selectable ? 0.8 : 0)))
         .contentShape(Rectangle())
-        .help(item.verdict.reason)
+        .help(item.reasonText)
         .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { hovering = inside } }
         .onTapGesture { if selectable { isOn.toggle() } }
     }

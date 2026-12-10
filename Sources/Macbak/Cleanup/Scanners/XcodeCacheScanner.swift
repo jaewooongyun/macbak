@@ -200,6 +200,7 @@ enum XcodeCacheScanner {
                                    guards: CleanupGuards(watchPaths: Array(watched.dropFirst(group.count))))
         // Build caches Xcode makes again by itself; a group holding test results or a document is never vouched for.
         row.trusted = !evidence.userData && group.allSatisfy { $0.facts.noticed == nil }
+        row.holders = ScanSupport.holders(context, watched)
         return row
     }
 
@@ -217,6 +218,7 @@ enum XcodeCacheScanner {
                                    lowerBound: !complete, targets: group.map(\.target), lastUsed: newest,
                                    guards: CleanupGuards(bundleIDs: ["com.apple.dt.Xcode"]))
         row.trusted = group.allSatisfy { $0.facts.noticed == nil }
+        row.holders = ScanSupport.holders(context, group.map(\.target.path))
         return row
     }
 

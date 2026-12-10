@@ -117,6 +117,12 @@ enum CacheRules {
         }
     }
 
+    /// The keep reasons only file names gave, which a git-ignored build output its tool tags as a cache may pass
+    /// (`TargetGrant.evaluate`). Zones, security software, images, secret-like names and browser state never do.
+    static func taggedOutputMayPass(_ why: String) -> Bool {
+        ["user content inside", "database files inside", "settings or user library inside"].contains(why)
+    }
+
     /// Why a row stays when no rule could tell what it is.
     static let unsureReason = "무엇인지 알 수 없어 지우지 않습니다."
     /// Why a row stays when the on-device model could not tell either.

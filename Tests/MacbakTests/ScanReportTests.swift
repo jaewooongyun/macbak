@@ -124,6 +124,45 @@ import Testing
         #expect(!ScanReport.rowLine(chosen).contains("미리 체크") && !ScanReport.rowLine(chosen).contains("다시 증명"))
     }
 
+    /// Rows a person ticks by hand are checked one by one: two rows whose paths overlap are each fine on their own,
+    /// and a batch would call both refused.
+    @Test func manualRowsArePreflightedOneByOne() async throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        let file = try box.file("cache/a.bin", bytes: 100)
+        let target = CleanupTarget(path: file, root: box.root.appending(path: "cache"), identity: FileIdentity.of(file.path(percentEncoded: false)),
+                                   action: .removeItem)
+        let first = readyRow("one", [target], trusted: false), second = readyRow("two", [target], trusted: false)
+        let shallow = readyRow("shallow", [target])
+        let executor = fixtureExecutor(roots: [box.root.appending(path: "cache")], audit: box.root.appending(path: "audit.log"))
+        let batch = await executor.preflight([first, second], shallow: false)
+        #expect(batch.allSatisfy { $0.refusal == CleanupExecutor.overlapRefusal }, "a batch sees the overlap")
+        let each = await ScanReport.manualPreflight([first, second, shallow], executor: executor)
+        #expect(each.map(\.id) == ["one", "two"], "the shallow row is checked with the shallow set, not here")
+        #expect(each.allSatisfy { $0.refusal == nil }, "\(each)")
+        #expect(FileManager.default.fileExists(atPath: file.path(percentEncoded: false)), "a preflight deletes nothing")
+    }
+
+    @Test func theReportPrintsDenialsRuleRowsAndGitCounts() {
+        var summary = Self.summary()
+        summary.readFailures = 3
+        summary.ruleRows = 2
+        summary.discovery?.gitFailed = 1
+        summary.discovery?.gitUnattempted = 2
+        let text = ScanReport.lines(summary).joined(separator: "\n")
+        for line in ["읽기 거부: 3곳(이 보고서를 실행한 프로그램의 권한 기준)", "사용자 규칙으로 정한 줄: 2개",
+                     "git 목록: 실패 1곳 · 시간이 모자라 못 봄 2곳"] {
+            #expect(text.contains(line), "\(line)")
+        }
+    }
+
+    @Test func theReportTimesTheExpandedScan() {
+        var summary = Self.summary()
+        #expect(ScanReport.lines(summary).contains("확장 검사 시간: 재지 않음"))
+        summary.expandedSeconds = 12.34
+        #expect(ScanReport.lines(summary).contains("확장 검사 시간: 12.3초"))
+    }
+
     @Test func theReportPathCannotDeleteOrEndAnything() throws {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appending(path: "Sources/Macbak/App/ScanReport.swift")

@@ -99,7 +99,7 @@ struct DiskScreen: View {
             }
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(disk.available.diskText).font(Theme.numeral(40)).monospacedDigit()
-                Text("사용 가능 · 전체 \(disk.total.diskText)").font(.title3).foregroundStyle(.secondary)
+                Text(Self.headline(disk)).font(.title3).foregroundStyle(.secondary)
             }
             SegmentBar(segments: [
                 BarSegment("used", Double(disk.used - projected), .blue),
@@ -112,6 +112,9 @@ struct DiskScreen: View {
                 LegendRow(.quaternary, title: "사용 가능", value: disk.available.diskText)
             }
             if let text = Self.discoveryText(scanningProjects: cleanup.scanning.contains(.projects), discovery: cleanup.discovery) {
+                Text(text).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+            if let text = Self.denialText(cleanup.readFailures) {
                 Text(text).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
         }
@@ -131,6 +134,18 @@ struct DiskScreen: View {
             passed.isEmpty ? nil : "지난 검사에서 건너뛴 곳: " + passed.joined(separator: ", "),
             environmentText(environment),
         ].compactMap(\.self).joined(separator: "\n\n")
+    }
+
+    /// The words beside the big number, which is the space left: said with the space used on the same line, so the
+    /// number is not read as what the disk holds (a person read "449 GB" as taken, 2026-12-09). "남음" as on the glance.
+    static func headline(_ disk: DiskUsage) -> String {
+        "남음 · 사용 중 \(disk.used.diskText) · 전체 \(disk.total.diskText)"
+    }
+
+    /// Where macOS refused the scan a listing, so what is there is unknown rather than absent; nil when it refused none.
+    static func denialText(_ failures: [String]) -> String? {
+        guard !failures.isEmpty else { return nil }
+        return "권한이 없어 읽지 못한 곳 \(failures.count)곳 · macOS 개인정보 보호 때문이면 전체 디스크 접근 권한을 줄 때 봅니다"
     }
 
     /// What the scan found this Mac is used for, in one line; nil before a scan or when nothing was found.

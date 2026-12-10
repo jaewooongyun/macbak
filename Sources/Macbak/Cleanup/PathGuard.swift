@@ -266,7 +266,25 @@ struct TargetGrant: Hashable, Sendable {
                 let relative = String(ProjectDiscovery.key(folder).dropFirst(ProjectDiscovery.key(home).count + 1))
                 let listing = CacheRules.listing(home: home, relative: relative)
                 let rules = CacheRules.tier(path: relative, inside: listing.inside, beside: listing.beside, home: home)
-                if rules.tier == .keep { return (CacheRules.protectedReason(rules), facts) }
+                // Names that look like a person's files (a README, a `.db`) in an output git ignores, whose tool is known
+                // by its marker and says it makes the folder again: it tags it as its cache (`CACHEDIR.TAG` here or in a
+                // direct child, as SwiftPM's `index-build`), or it is SwiftPM's own `.build` beside a `Package.swift`
+                // (older SwiftPM wrote no tag; its `build.db` is llbuild's database). Those names alone do not keep it;
+                // keys, images and the rest still do.
+                var manifest = stat()
+                let besideManifest = lstat(folder.deletingLastPathComponent().appending(path: "Package.swift").path(percentEncoded: false), &manifest) == 0
+                    && manifest.st_mode & S_IFMT == S_IFREG
+                let toolOutput = CacheTag.marks(folder) || (folder.lastPathComponent == ".build" && besideManifest)
+                let taggedOutput = CacheRules.taggedOutputMayPass(rules.why) && toolOutput
+                if rules.tier == .keep, !taggedOutput { return (CacheRules.protectedReason(rules), facts) }
+                // An output let past a keep its names gave is walked again for files keys and secrets live in: the first
+                // keep reason (a README) can hide a later one. Only those: on every output, a package's own public
+                // certificates in SwiftPM checkouts (`SDWebImage Signing Certificate.pem`) kept 13 rows on this Mac.
+                if rules.tier == .keep, taggedOutput {
+                    let secrets = TreeWalk.inspect(folder, budget: .seconds(60), until: deadline, alarm: CacheTag.isSecretFile)
+                    if let name = secrets.alarm { return (CacheRules.alarmReason(name), facts) }
+                    if !secrets.isComplete { return ("다 훑지 못해 비밀 파일이 없는지 모릅니다", facts) }
+                }
             }
             if let alarm = facts.alarm { return (CacheRules.alarmReason(alarm), facts) }
             guard let idle = facts.idle(at: inputs.now) else { return ("다 훑지 못해 마지막 사용 시각을 모릅니다", facts) }

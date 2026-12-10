@@ -97,6 +97,13 @@ struct OpenFiles: Sendable {
 
     /// Case-folded and sorted, so a prefix lookup is a binary search.
     private let paths: [String]
+    /// The command that had each path open, in the same order; for the reasons rows show only.
+    private let commands: [String]
+
+    init(paths: [String], commands: [String] = []) {
+        self.paths = paths
+        self.commands = commands.count == paths.count ? commands : Array(repeating: "", count: paths.count)
+    }
 
     static func capture() -> OpenFiles? {
         Command.run("/usr/sbin/lsof", ["-n", "-Fpcn"], timeout: .seconds(15)).flatMap { parse($0) }
@@ -111,16 +118,41 @@ struct OpenFiles: Sendable {
         let lines = String(decoding: output.stdout, as: UTF8.self).split(separator: "\n")
         guard lines.count >= minimumLines else { return nil }
         var own = false
-        var paths: [String] = []
+        var command = ""
+        var entries: [(path: String, command: String)] = []
         for line in lines {
             switch line.first {
-            case "p": own = Int32(line.dropFirst()) == ownPID
-            case "c": if line.dropFirst() == "Macbak" { own = true }
-            case "n": if !own, line.hasPrefix("n/") { paths.append(PathKey.fold(String(line.dropFirst()))) }
+            case "p":
+                own = Int32(line.dropFirst()) == ownPID
+                command = ""
+            case "c":
+                command = String(line.dropFirst())
+                if command == "Macbak" { own = true }
+            case "n": if !own, line.hasPrefix("n/") { entries.append((PathKey.fold(String(line.dropFirst())), command)) }
             default: break
             }
         }
-        return OpenFiles(paths: paths.sorted())
+        entries.sort { $0.path < $1.path }
+        return OpenFiles(paths: entries.map(\.path), commands: entries.map(\.command))
+    }
+
+    /// The programs that have `root`, or anything below it, open: each name once, sorted, nameless ones left out.
+    func holders(under root: String) -> [String] {
+        var key = PathKey.fold(root)
+        while key.count > 1, key.hasSuffix("/") { key.removeLast() }
+        var names = Set<String>()
+        var index = lowerBound(key)
+        while index < paths.count, paths[index] == key {
+            names.insert(commands[index])
+            index += 1
+        }
+        let prefix = key.hasSuffix("/") ? key : key + "/"
+        index = lowerBound(prefix)
+        while index < paths.count, paths[index].hasPrefix(prefix) {
+            names.insert(commands[index])
+            index += 1
+        }
+        return names.filter { !$0.isEmpty }.sorted()
     }
 
     /// Whether a process has `root` itself, or anything below it, open. `/a/b-old` is not below `/a/b`.

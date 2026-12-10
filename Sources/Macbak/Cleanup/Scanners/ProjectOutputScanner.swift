@@ -14,6 +14,17 @@ enum ProjectDiscovery {
     struct Budget: Sendable {
         var time: Duration = .seconds(90)
         var items = 1_000_000
+        /// Kept for git: the walk stops this much before the end, so a slow walk (a busy disk, the usual scan running
+        /// beside it) cannot leave the projects it found unlisted. At most half the time. Measured 2026-12-09 on this
+        /// kind of home: 322 projects listed in 23 s in all, the slowest 1.3 s.
+        var gitReserve: Duration = .seconds(25)
+        /// Each project's listing ends by then whatever is left.
+        var perProject: Duration = .seconds(10)
+
+        /// When the walk stops, counted from `start`.
+        func walkDeadline(start: ContinuousClock.Instant) -> ContinuousClock.Instant {
+            start.advanced(by: time - min(gitReserve, time / 2))
+        }
     }
 
     /// A folder git ignores at the top of what it reports, whose name a project's own tool makes again.
@@ -33,6 +44,9 @@ enum ProjectDiscovery {
         /// The budget ran out first: what was not reached is unknown, not empty.
         var partial = false
         var visited = 0
+        /// Projects git could not list, and projects left unlisted because no time was left.
+        var gitFailed = 0
+        var gitUnattempted = 0
     }
 
     /// Top-level folders of the home never entered, with the report's words.
@@ -70,9 +84,12 @@ enum ProjectDiscovery {
         }
     }
 
-    static func walk(home: URL, budget: Budget = Budget()) -> Result {
+    static func walk(home: URL, budget: Budget = Budget(),
+                     ignored: (URL, Duration) -> [String]? = { Git.ignoredFolders($0, timeout: $1) }) -> Result {
         let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: budget.time)
+        let start = clock.now
+        let deadline = start.advanced(by: budget.time)
+        let walkEnd = budget.walkDeadline(start: start)
         let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey, .isPackageKey, .volumeIdentifierKey]
         let homeVolume = (try? home.resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier as? NSObject
         var result = Result(skipped: excluded.map(\.reason))
@@ -93,7 +110,7 @@ enum ProjectDiscovery {
 
         while let folder = stack.popLast() {
             result.visited += 1
-            if result.visited > budget.items || clock.now >= deadline {
+            if result.visited > budget.items || clock.now >= walkEnd {
                 result.partial = true
                 break
             }
@@ -124,12 +141,22 @@ enum ProjectDiscovery {
         // What git ignores in each project, while time is left; a project it cannot list offers nothing.
         for root in gitRoots {
             let left = deadline - clock.now
-            guard left > .zero, let ignored = Git.ignoredFolders(root, timeout: min(left, .seconds(30))) else {
-                counts["git 목록을 못 읽은 프로젝트", default: 0] += 1
-                if clock.now >= deadline { result.partial = true }
+            guard left > .zero else {
+                result.gitUnattempted += 1
+                result.partial = true
                 continue
             }
-            for relative in ignored {
+            guard let listed = ignored(root, min(left, budget.perProject)) else {
+                // A listing the end of the whole budget cut short ran out of time; it did not fail.
+                if clock.now >= deadline {
+                    result.gitUnattempted += 1
+                    result.partial = true
+                } else {
+                    result.gitFailed += 1
+                }
+                continue
+            }
+            for relative in listed {
                 let folder = root.appending(path: relative)
                 guard hasMarker(folder.lastPathComponent, project: root, folder: folder) else { continue }
                 // A build cache inside is a row of its own; the folder holding it is not one.
@@ -138,6 +165,8 @@ enum ProjectDiscovery {
                 result.artifacts.append(Artifact(project: root, folder: folder))
             }
         }
+        if result.gitFailed > 0 { counts["git 목록을 못 읽은 프로젝트", default: 0] += result.gitFailed }
+        if result.gitUnattempted > 0 { counts["시간이 모자라 git 목록을 못 본 프로젝트", default: 0] += result.gitUnattempted }
         result.skipped += counts.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)곳" }
         return result
     }
@@ -206,7 +235,9 @@ enum ProjectOutputScanner {
             var row = CleanupCandidate(
                 id: "project.artifact." + ProjectDiscovery.key(artifact.folder),
                 name: "\(artifact.project.lastPathComponent) · \(artifact.folder.lastPathComponent)",
-                detail: ScanSupport.display(path, home: context.home) + " · " + ScanSupport.ago(judged.facts.newest, now: context.now),
+                detail: ScanSupport.display(path, home: context.home) + " · " + ScanSupport.ago(judged.facts.newest, now: context.now)
+                    + (judged.refusal != outOfTime && context.deadline.map { ContinuousClock.now < $0 } ?? true && CacheTag.marks(artifact.folder)
+                        ? " · 도구가 캐시로 표시함" : ""),
                 symbol: "shippingbox", bytes: judged.facts.bytes, evidence: evidence, lowerBound: !judged.facts.isComplete,
                 targets: [CleanupTarget(path: artifact.folder, root: artifact.folder.deletingLastPathComponent(), identity: FileIdentity.of(path),
                                         action: .removeItem, grant: grant)],
@@ -358,7 +389,7 @@ enum Git {
     /// nil too once `until` has passed.
     static func isIgnored(_ folder: URL, project: URL, until: ContinuousClock.Instant? = nil) -> Bool? {
         let relative = String(folder.path(percentEncoded: false).dropFirst(project.path(percentEncoded: false).count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let timeout = ScanSupport.budget(.seconds(30), until: until)
+        let timeout = ScanSupport.budget(.seconds(10), until: until)
         guard !relative.isEmpty, timeout > .zero, let check = run(project, ["check-ignore", "-q", "--", relative], timeout: timeout) else { return nil }
         // 0 ignored, 1 not ignored, anything else an error.
         guard check.status == 0 || check.status == 1 else { return nil }

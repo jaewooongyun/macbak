@@ -14,9 +14,12 @@ enum ScanReport {
         let storage = AIStorage(settings: settings)
         let started = Date.now
         var finished = false
+        var expandedSeconds: Double?
         Task {
             await coordinator.scan()
+            let expandedStarted = Date.now
             await coordinator.scanProjects()
+            expandedSeconds = Date.now.timeIntervalSince(expandedStarted)
             await ai.wake()
             await storage.scan(using: ai)
             finished = true
@@ -72,7 +75,9 @@ enum ScanReport {
         print("")
         for line in lines(Summary(runtimes: coordinator.rows(in: .runtimes), projects: coordinator.rows(in: .projects), jobs: coordinator.rows(in: .jobs),
                                   discovery: coordinator.discovery, standardCaches: XcodeCacheScanner.standardCaches(FileManager.default.homeDirectoryForCurrentUser).count,
-                                  memory: BorrowerMemory.live().load(), lifts: coordinator.lifts.count, processes: processes)) {
+                                  memory: BorrowerMemory.live().load(), lifts: coordinator.lifts.count, processes: processes,
+                                  readFailures: coordinator.readFailures.count, ruleRows: rows.filter(\.ruleSourced).count,
+                                  expandedSeconds: expandedSeconds)) {
             print(line)
         }
         for area in CleanupCoordinator.Area.allCases {
@@ -128,7 +133,21 @@ enum ScanReport {
         let skipped = (verdicts ?? []).filter { $0.refusal != nil }
         print("shallow rows a run would skip now: \(skipped.count)")
         for row in skipped { print("  \(row.id)\t\(row.refusal ?? "")") }
+        // Every row a person ticks by hand, each on its own: a batch would mark rows whose paths overlap as refused,
+        // which a person never ticks together.
+        var manual: [(id: String, refusal: String?)]?
+        Task { manual = await manualPreflight(rows, executor: executor) }
+        while manual == nil { RunLoop.main.run(until: .now.addingTimeInterval(0.2)) }
+        let refused = (manual ?? []).filter { $0.refusal != nil }
+        print("hand-picked rows a run would skip now: \(refused.count) of \(manual?.count ?? 0)")
+        for row in refused { print("  \(row.id)\t\(row.refusal ?? "")") }
         exit(0)
+    }
+
+    /// The executor's own checks on each row a person may tick that the shallow clean-up does not take, one row at a
+    /// time; deletes nothing.
+    nonisolated static func manualPreflight(_ rows: [CleanupCandidate], executor: CleanupExecutor) async -> [(id: String, refusal: String?)] {
+        await executor.preflightEach(rows.filter { $0.isSelectable && !$0.isShallow }, shallow: false)
     }
 
     /// What the expanded scan and the memory side found, for the report's summary.
@@ -152,11 +171,17 @@ enum ScanReport {
         var lifts: Int
         /// nil when the process list could not be read.
         var processes: Processes?
+        /// Folders macOS refused the general scan's patterns, as the process running the report sees them.
+        var readFailures = 0
+        /// Rows a person's rule decided.
+        var ruleRows = 0
+        /// How long `scanProjects()` took; nil when not measured.
+        var expandedSeconds: Double?
     }
 
     /// A row in the per-area listing, marked when the dashboard ticks it to begin with or only a re-proof cleared it.
     nonisolated static func rowLine(_ row: CleanupCandidate) -> String {
-        var line = "    \(row.lowerBound ? "≥" : "")\(row.bytes.diskText)\t\(row.name)\t\(row.verdict.reason)\t\(row.detail)"
+        var line = "    \(row.lowerBound ? "≥" : "")\(row.bytes.diskText)\t\(row.name)\t\(row.reasonText)\t\(row.detail)"
         if row.isPreselected { line += "\t미리 체크" }
         if row.reproved { line += "\t다시 증명" }
         return line
@@ -179,6 +204,7 @@ enum ScanReport {
             lines.append("확장 탐색: 폴더 \(discovery.visited)개 · " + (discovery.partial ? "부분 탐색(예산 소진)" : "끝까지 탐색"))
             lines.append("검사하지 않은 곳: " + (discovery.skipped.isEmpty ? "없음" : discovery.skipped.joined(separator: " · ")))
             lines.append("차용 지도 범위: 표준 빌드 캐시 \(summary.standardCaches)곳 + 찾은 빌드 캐시 \(discovery.derivedData.count)곳")
+            lines.append("git 목록: 실패 \(discovery.gitFailed)곳 · 시간이 모자라 못 봄 \(discovery.gitUnattempted)곳")
         } else {
             lines.append("확장 탐색: 하지 않음")
         }
@@ -188,6 +214,9 @@ enum ScanReport {
         case .edges(let edges): lines.append("차용 기억: 정상 · 연결 \(edges.count)개")
         }
         lines.append("다시 증명한 보통 줄: \(summary.lifts)개")
+        lines.append("읽기 거부: \(summary.readFailures)곳(이 보고서를 실행한 프로그램의 권한 기준)")
+        lines.append("사용자 규칙으로 정한 줄: \(summary.ruleRows)개")
+        lines.append("확장 검사 시간: " + (summary.expandedSeconds.map { String(format: "%.1f초", $0) } ?? "재지 않음"))
         if let side = summary.processes {
             lines.append("메모리 쪽: 보조 프로세스 합산 " + (side.helpersSummed ? "가능" : "불가") + " · 주인 없는 개발 도구 \(side.orphans)개 · 오래 쉬는 AI 세션 "
                          + (side.idleSessions.map { "\($0)개" } ?? "읽지 못함") + " · 가상 머신·에뮬레이터 \(side.machines)개")

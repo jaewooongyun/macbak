@@ -257,6 +257,18 @@ actor CleanupExecutor {
         return results
     }
 
+    /// `preflight` for rows a person ticks one at a time: each judged as if alone (no overlap between them), with one
+    /// set of allowed roots and mounts and the open-file snapshot shared while it is fresh. Deletes nothing.
+    func preflightEach(_ candidates: [CleanupCandidate], shallow: Bool) async -> [(id: String, refusal: String?)] {
+        defer { snapshot = nil }
+        let mounts = dependencies.mounts(), roots = dependencies.allowedRoots()
+        var results: [(id: String, refusal: String?)] = []
+        for candidate in candidates {
+            results.append((candidate.id, await refusal(candidate, current: candidate, shallow: shallow, overlapping: [], roots: roots, mounts: mounts)))
+        }
+        return results
+    }
+
     /// Every check made before the first target of a row is deleted, shared by `run` and `preflight` so that what the scan
     /// report says a run would do is what it does. All targets are checked before any is deleted, so a workspace's
     /// caches are not left half deleted by a check that could have failed up front — half a cache breaks the next build.
@@ -269,6 +281,12 @@ actor CleanupExecutor {
         if candidate.scannedAt.map({ Date.now.timeIntervalSince($0) > dependencies.resultLifetime }) ?? true { return Self.staleRefusal }
         if agesChanged(candidate) { return Self.agesRefusal }
         if overlapping.contains(candidate.id) { return Self.overlapRefusal }
+        // A rule's folder as a whole, once: it may have come to hold a repository, or to sit in one, since the scan.
+        if candidate.ruleSourced {
+            for root in Set(candidate.targets.map(\.root)) {
+                if let refusal = GitBoundary.refusal(root, home: dependencies.home) { return refusal }
+            }
+        }
         guard let open = openFiles() else { return "열린 파일을 확인하지 못했습니다" }
         if let refusal = await ownerRefusal(candidate, open: open) { return refusal }
         for target in candidate.targets {
@@ -330,6 +348,7 @@ actor CleanupExecutor {
                     guard let before = openFiles() else { firstError = firstError ?? "열린 파일을 확인하지 못했습니다"; break }
                     if let refusal = await ownerRefusal(candidate, open: before, tools: shallow) { firstError = firstError ?? refusal; break }
                 }
+                if let refusal = ruleRefusal(target, candidate: candidate) { firstError = firstError ?? refusal; break }
                 if let refusal = grantRefusal(target, candidate: candidate) { firstError = firstError ?? refusal; break }
                 // A borrower that still reads from it, this row's included if it is not gone yet; read before the open
                 // files, since it reads every build cache's alternates files.
@@ -351,6 +370,7 @@ actor CleanupExecutor {
                 let check = { () async -> Bool in
                     if self.agesChanged(candidate) { return false }
                     if shallow, Self.deepRefusal(target.path) != nil { return false }
+                    if self.ruleRefusal(target, candidate: candidate) != nil { return false }
                     if self.grantRefusal(target, candidate: candidate) != nil { return false }
                     guard self.borrowers(of: target.path).isEmpty,
                           let before = self.openFiles(fresh: true), await self.ownerRefusal(candidate, open: before) == nil,
@@ -426,6 +446,15 @@ actor CleanupExecutor {
         }
         return PathGuard.checkExact(target.path, grant: grant.path, identity: target.identity, home: dependencies.home,
                                     forbidden: dependencies.forbidden, mounts: mounts).map(Self.describe)
+    }
+
+    /// A row a person's rule decided goes only while the folder neither sits in nor holds a git work tree, asked again
+    /// for every target and before a retry: a repository can be cloned into it, or around it, after the scan.
+    /// - Important: It walks the target (up to five seconds), so it runs with the slow questions, before the open files
+    ///   and the path guard are taken again.
+    private func ruleRefusal(_ target: CleanupTarget, candidate: CleanupCandidate) -> String? {
+        guard candidate.ruleSourced else { return nil }
+        return GitBoundary.refusal(target.path, home: dependencies.home)
     }
 
     /// A granted folder's grant judged again, by the function its scan row was judged by, with the ages Settings hold now;

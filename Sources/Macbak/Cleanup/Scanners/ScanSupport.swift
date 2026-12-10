@@ -62,6 +62,12 @@ enum ScanSupport {
         return paths.contains { open.anyOpen(under: $0.path(percentEncoded: false)) }
     }
 
+    /// The programs holding any of `paths` open, for a row's reason: each once, sorted, at most three.
+    static func holders(_ context: ScanContext, _ paths: [URL]) -> [String] {
+        guard let open = context.openFiles else { return [] }
+        return Array(Set(paths.flatMap { open.holders(under: $0.path(percentEncoded: false)) }).sorted().prefix(3))
+    }
+
     /// "~/dev/project" for row details.
     static func display(_ path: String, home: URL) -> String {
         let homePath = home.path(percentEncoded: false)

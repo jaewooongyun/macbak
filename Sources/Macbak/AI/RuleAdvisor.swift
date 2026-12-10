@@ -24,6 +24,12 @@ final class RuleAdvisor {
         case unavailable(reason: String)
     }
 
+    /// What one asking came to inside the model's turn.
+    private enum Outcome: Sendable {
+        case refused(Answer)
+        case found(CacheExplorer.Finding)
+    }
+
     struct Progress: Equatable, Sendable {
         var done: Int
         var total: Int
@@ -39,6 +45,9 @@ final class RuleAdvisor {
     @ObservationIgnored private let slot: ModelSlot
     @ObservationIgnored private let look: @Sendable (ExploreInput) async -> CacheExplorer.Finding
     @ObservationIgnored private let unavailable: @Sendable () -> String?
+    /// Why a folder may not be asked about right before it would go to the model, or nil: set by the coordinator to the
+    /// git work-tree check (`GitBoundary`), which a folder can fail after the scan that listed it.
+    @ObservationIgnored var refuse: (@Sendable (ExploreInput) -> Answer?)?
 
     init(slot: ModelSlot = .shared, look: @escaping @Sendable (ExploreInput) async -> CacheExplorer.Finding = CacheExplorer.look(at:),
          unavailable: @escaping @Sendable () -> String? = CacheExplorer.unavailableReason) {
@@ -82,11 +91,21 @@ final class RuleAdvisor {
         while !queue.isEmpty {
             let item = queue.removeFirst()
             let look = look
-            let finding = await slot.run(.low, deadline: CacheExplorer.itemDeadline) { await look(item.input) }
+            let refuse = refuse
+            // The folder is checked once the model's turn has come, right before it would look: a repository cloned in
+            // while the slot was busy is caught then.
+            let outcome = await slot.run(.low, deadline: CacheExplorer.itemDeadline) { () async -> Outcome in
+                if let refusal = refuse?(item.input) { return .refused(refusal) }
+                return .found(await look(item.input))
+            }
             // The folder was asked about again with other names meanwhile: that newer asking stands.
             if answers[item.id]?.input == item.input {
-                answers[item.id] = (item.input, finding.map { Self.answer($0, input: item.input) }
-                    ?? .unavailable(reason: "기기 AI가 제시간에 답하지 못했습니다."))
+                let answer: Answer = switch outcome {
+                case .refused(let refusal)?: refusal
+                case .found(let finding)?: Self.answer(finding, input: item.input)
+                case nil: .unavailable(reason: "기기 AI가 제시간에 답하지 못했습니다.")
+                }
+                answers[item.id] = (item.input, answer)
             }
             progress?.done += 1
         }

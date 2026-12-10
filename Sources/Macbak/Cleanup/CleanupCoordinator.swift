@@ -76,6 +76,10 @@ final class CleanupCoordinator {
     private(set) var projectsScannedAges: CleanupAges?
     /// What the latest expanded scan's walk skipped and whether it finished.
     private(set) var discovery: ProjectDiscovery.Result?
+    /// Folders the general scan's patterns look into that macOS refused to list, from the last usual scan.
+    private(set) var readFailures: [String] = []
+    /// Why a row's last approval was refused, by row id, when a reason the person can act on is known (a git work tree).
+    private(set) var approvalRefusals: [String: String] = [:]
     /// Usual rows the expanded scan proved again, by id; dropped once that scan is older than the result lifetime.
     private(set) var lifts: [String: ReproofLift] = [:]
     /// The ages picked in Settings; nil keeps the defaults.
@@ -115,6 +119,17 @@ final class CleanupCoordinator {
         ruleStore = rules
         self.settings = settings
         sources = scanning
+        // A folder that became, or turned out to hold, a git work tree after the scan is not sent to the model.
+        if let home = rules?.home {
+            advisor.refuse = { input in
+                switch GitBoundary.state(of: input.url, home: home) {
+                case .clear: nil
+                case .workTree: .unsure(reason: GitBoundary.workTreeReason)
+                // Could not tell this time (a slow walk, a folder it could not read): asking again may work.
+                case .unknown: .unavailable(reason: GitBoundary.unknownReason)
+                }
+            }
+        }
     }
 
     init(fixture: [Area: [CleanupCandidate]], explorer: CacheExplorer = CacheExplorer(), narrator: DiskNarrator = DiskNarrator(),
@@ -236,6 +251,10 @@ final class CleanupCoordinator {
         let context = await sources.context(ages)
         environment = context.environment
         await scanAreas(Area.regular, context: context)
+        if scansDisk {
+            let home = context.home
+            readFailures = await Task.detached(priority: .utility) { GeneralCacheScanner.denied(home: home) }.value
+        }
         generation += 1
         // Settings changed while it read: its rows were judged by other ages, so the result stays stale and the
         // executor refuses its rows. A later scan, not this one, makes it current.
@@ -398,8 +417,18 @@ final class CleanupCoordinator {
     /// Makes the folder of a row a choice, when the advisor proposed it with the names the folder shows now, then scans
     /// again. Refused while a clean-up deletes, and when the rules file cannot be written.
     func approve(_ id: String) async -> Bool {
+        approvalRefusals[id] = nil
         guard !isDeleting(), let ruleStore, let input = all.first(where: { $0.id == id })?.askInput,
-              case .proposal? = advisor.answer(for: id, input: input), ruleStore.approve(input.relative) else { return false }
+              case .proposal? = advisor.answer(for: id, input: input) else { return false }
+        // Asked again now: a repository may have been cloned into the folder, or around it, since the model looked.
+        let home = ruleStore.home
+        if let refusal = await Task.detached(operation: { GitBoundary.refusal(input.url, home: home) }).value {
+            approvalRefusals[id] = refusal
+            return false
+        }
+        // A scan may have finished while git was asked: the proposal must still stand for the names shown now.
+        guard !isDeleting(), let current = all.first(where: { $0.id == id })?.askInput, current == input,
+              case .proposal? = advisor.answer(for: id, input: current), ruleStore.approve(input.relative) else { return false }
         rulesChanged += 1
         await rescan()
         return true

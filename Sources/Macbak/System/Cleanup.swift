@@ -32,6 +32,8 @@ struct Evidence: Sendable, Equatable {
     var costReason: String?
     /// Held until the on-device model has looked, so its veto can come before anything is deleted.
     var awaitingModel = false
+
+    static let inUseReason = "진행 중인 작업이 사용하고 있습니다."
 }
 
 struct Verdict: Equatable, Sendable {
@@ -45,7 +47,7 @@ func evaluate(_ e: Evidence) -> Verdict {
     if e.irreplaceable { return Verdict(status: .protected, reason: "원본이나 다시 만들 수 없는 데이터가 있습니다.") }
     if let reason = e.protectedReason { return Verdict(status: .protected, reason: reason) }
     if e.awaitingModel { return Verdict(status: .protected, reason: "기기 AI가 확인하는 중입니다.") }
-    if e.inUse == true { return Verdict(status: .protected, reason: "진행 중인 작업이 사용하고 있습니다.") }
+    if e.inUse == true { return Verdict(status: .protected, reason: Evidence.inUseReason) }
     if e.recentlyUsed { return Verdict(status: .protected, reason: "최근에 썼습니다.") }
     guard e.verified == true, e.inUse == false else {
         return Verdict(status: .protected, reason: "지워도 되는지 알 수 없습니다.")
@@ -102,8 +104,20 @@ struct CleanupCandidate: Identifiable, Sendable {
     var ages = CleanupAges()
     /// What the row is, when its scanner knows better than its id prefix (an app's cache found by the general scan).
     var kind: CleanupKind?
+    /// A person's rule decided the row. The executor asks again, before each target and each retry, whether the folder
+    /// is or holds a git work tree (`GitBoundary`).
+    var ruleSourced = false
+    /// The programs that had a file open in it at the scan, for the row's reason only; a judgement never reads them.
+    var holders: [String] = []
 
     var verdict: Verdict { evaluate(evidence) }
+
+    /// The reason shown on the row: who holds it open, when the scan saw that, else the verdict's own words.
+    var reasonText: String {
+        let verdict = verdict
+        guard verdict.reason == Evidence.inUseReason, !holders.isEmpty else { return verdict.reason }
+        return holders.joined(separator: "·") + "이(가) 파일을 열고 있습니다."
+    }
 
     /// The same row with other evidence, as when the on-device model has looked at it.
     func with(evidence: Evidence, aiEvidence: String?) -> CleanupCandidate {
@@ -118,6 +132,8 @@ struct CleanupCandidate: Identifiable, Sendable {
         row.reproved = reproved
         row.ages = ages
         row.kind = kind
+        row.ruleSourced = ruleSourced
+        row.holders = holders
         return row
     }
 }

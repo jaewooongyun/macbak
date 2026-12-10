@@ -47,6 +47,9 @@ enum GeneralCacheScanner {
         let beside: String
         let rules: CacheRules.Verdict
         let aiPending: Bool
+        /// A person's rule decided it, or listed it at all (`ruleOnly`): no pattern reaches it.
+        var ruleSourced = false
+        var ruleOnly = false
     }
 
     static func scan(_ context: ScanContext) -> [CleanupCandidate] {
@@ -59,18 +62,35 @@ enum GeneralCacheScanner {
     /// finer rows win, as with Gradle's build cache beside its dependency cache.
     static func classify(_ context: ScanContext) -> [Found] { classify(home: context.home, userRules: context.userRules) }
 
+    /// What the general scan leaves to others or never looks at: other scanners' folders, security software, the AI
+    /// tools' folders (`claimed`, from `aiClaimed`).
+    static func isExcluded(_ relative: String, home: URL, claimed: [String]) -> Bool {
+        // The owned folder itself too ("Library/Logs" for "Library/Logs/"): a rule could name it.
+        if ownedElsewhere.contains(where: { owned in
+            let root = owned.hasSuffix("/") ? String(owned.dropLast()) : owned
+            return relative == root || relative.hasPrefix(root + "/")
+        }) { return true }
+        if CleanupRoots.isManagedSoftware(relative) { return true }
+        let folded = PathKey.fold(home.appending(path: relative).path(percentEncoded: false))
+        return claimed.contains(where: { folded == $0 || folded.hasPrefix($0 + "/") })
+    }
+
     static func classify(home: URL, userRules: Set<String> = []) -> [Found] {
         let claimed = aiClaimed(home: home)
+        let excluded = { (relative: String) in isExcluded(relative, home: home, claimed: claimed) }
         var relatives = Set<String>()
         for pattern in patterns {
-            for relative in expand(pattern, home: home) {
-                if ownedElsewhere.contains(where: { relative == $0 || relative.hasPrefix($0.hasSuffix("/") ? $0 : $0 + "/") }) { continue }
-                if CleanupRoots.isManagedSoftware(relative) { continue }
-                let folded = PathKey.fold(home.appending(path: relative).path(percentEncoded: false))
-                if claimed.contains(where: { folded == $0 || folded.hasPrefix($0 + "/") }) { continue }
+            for relative in expand(pattern, home: home) where !excluded(relative) {
                 relatives.insert(relative)
             }
         }
+        // A rule acts only while its path may act (`RulePath`) and its folder neither sits in nor holds a git work tree;
+        // one no pattern reaches is listed through the rule alone.
+        let rules = Set(userRules.filter { rule in
+            RulePath.isActive(rule, home: home) && !excluded(rule) && GitBoundary.state(of: home.appending(path: rule), home: home) == .clear
+        })
+        let ruleOnly = rules.subtracting(relatives)
+        relatives.formUnion(ruleOnly)
         var found: [Found] = []
         let homeReal = PathGuard.realPath(home)
         for relative in relatives.sorted() {
@@ -79,13 +99,19 @@ enum GeneralCacheScanner {
             // looked at; the deletion root would then be the link's target. Skipped, like a linked clean-up root.
             guard let homeReal, noLink(from: homeReal, through: relative) else { continue }
             let listing = CacheRules.listing(home: home, relative: relative)
-            let rules = CacheRules.tier(path: relative, inside: listing.inside, beside: listing.beside, home: home, userRules: userRules)
-            let pending = rules.tier == .model && CacheRules.modelMayOffer(path: relative, inside: listing.inside)
-            found.append(Found(relative: relative, url: url, inside: listing.inside, beside: listing.beside, rules: rules, aiPending: pending))
+            let verdict = CacheRules.tier(path: relative, inside: listing.inside, beside: listing.beside, home: home, userRules: rules)
+            let pending = verdict.tier == .model && CacheRules.modelMayOffer(path: relative, inside: listing.inside)
+            var item = Found(relative: relative, url: url, inside: listing.inside, beside: listing.beside, rules: verdict, aiPending: pending)
+            item.ruleOnly = ruleOnly.contains(relative)
+            item.ruleSourced = item.ruleOnly || verdict.why == CacheRules.userRuleWhy
+            found.append(item)
         }
         let offered = found.filter { $0.rules.tier != .keep }.map(\.relative)
+        let kept = found.filter { $0.rules.tier == .keep }.map(\.relative)
         return found.filter { item in
-            item.rules.tier == .keep || !offered.contains(where: { $0.hasPrefix(item.relative + "/") })
+            // A rule hands over the whole folder, so one holding a folder this scan keeps is not listed at all.
+            if item.ruleSourced, item.rules.tier != .keep, kept.contains(where: { $0.hasPrefix(item.relative + "/") }) { return false }
+            return item.rules.tier == .keep || !offered.contains(where: { $0.hasPrefix(item.relative + "/") })
         }
     }
 
@@ -124,6 +150,8 @@ enum GeneralCacheScanner {
             targets = removals(item.url)
         }
         var detail = ["~/" + item.relative, ScanSupport.ago(facts.newest, now: context.now)]
+        // Shown, never judged by: the mark names a format, not who wrote it, and uv puts it on installed tools too.
+        if isFolder, CacheTag.isTagged(item.url) { detail.append("도구가 캐시로 표시함") }
         if let command { detail.append("터미널에서 `\(command)`로 정리하세요") }
 
         var row = CleanupCandidate(
@@ -134,7 +162,15 @@ enum GeneralCacheScanner {
         row.toolCommand = command ?? tip?.command ?? (item.rules.devRow?.command.isEmpty == false ? item.rules.devRow?.command : nil)
         row.trusted = (CacheRules.rebuildsLocally(item.rules, path: item.relative) || isAppCache(item)) && facts.noticed == nil
         row.manualOnly = isHandPicked(item.relative)
+        row.holders = ScanSupport.holders(context, [item.url])
         if isAppCache(item) { row.kind = .appCaches }
+        // A rule hands a whole folder over: never vouched for, never ticked, never in a run nobody chose; the executor asks
+        // about git work trees again before each target.
+        if item.ruleSourced {
+            row.ruleSourced = true
+            row.manualOnly = true
+            row.trusted = false
+        }
         if item.aiPending, alarm == nil {
             row.exploreInput = ExploreInput(url: item.url, relative: item.relative, inside: item.inside, beside: item.beside)
         }
@@ -167,6 +203,13 @@ enum GeneralCacheScanner {
 
     /// A glob with `*` (and the `.[!.]*` dot-folder form) over folder names, one level per component.
     static func expand(_ pattern: String, home: URL) -> [String] {
+        var denied = Set<String>()
+        return expand(pattern, home: home, denied: &denied)
+    }
+
+    /// The same, adding to `denied` each folder (relative to the home) macOS refused to list. A folder that does not
+    /// exist is not one: it simply has nothing to offer.
+    static func expand(_ pattern: String, home: URL, denied: inout Set<String>) -> [String] {
         var current = [""]
         for component in pattern.split(separator: "/").map(String.init) {
             var next: [String] = []
@@ -176,13 +219,42 @@ enum GeneralCacheScanner {
                     continue
                 }
                 let folder = home.appending(path: prefix).path(percentEncoded: false)
-                for name in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [] where matches(name, component) {
+                let names: [String]
+                do {
+                    names = try FileManager.default.contentsOfDirectory(atPath: folder)
+                } catch {
+                    if isDenial(error) { denied.insert(prefix) }
+                    continue
+                }
+                for name in names where matches(name, component) {
                     next.append(prefix.isEmpty ? name : prefix + "/" + name)
                 }
             }
             current = next
         }
         return current.filter { FileManager.default.fileExists(atPath: home.appending(path: $0).path(percentEncoded: false)) }
+    }
+
+    /// The folders, relative to the home, where macOS refused to list what the patterns look into: what they hold is
+    /// unknown, not absent.
+    static func denied(home: URL) -> [String] {
+        var denied = Set<String>()
+        for pattern in patterns { _ = expand(pattern, home: home, denied: &denied) }
+        // Places the scan would skip even if it could read them (the Trash, other scanners' folders, anything reached
+        // through a link) are not counted.
+        let claimed = aiClaimed(home: home)
+        guard let homeReal = PathGuard.realPath(home) else { return [] }
+        return denied.filter { !$0.isEmpty && !isExcluded($0, home: home, claimed: claimed) && noLink(from: homeReal, through: $0) }.sorted()
+    }
+
+    /// Whether a listing failed for lack of permission, read from the error itself (Foundation's code, or the POSIX
+    /// error underneath it), never from the global `errno`.
+    static func isDenial(_ error: Error) -> Bool {
+        let error = error as NSError
+        if error.domain == NSCocoaErrorDomain, error.code == NSFileReadNoPermissionError { return true }
+        if error.domain == NSPOSIXErrorDomain, [Int(EACCES), Int(EPERM)].contains(error.code) { return true }
+        if let underlying = error.userInfo[NSUnderlyingErrorKey] as? Error { return isDenial(underlying) }
+        return false
     }
 
     private static func matches(_ name: String, _ component: String) -> Bool {
@@ -221,7 +293,7 @@ enum GeneralCacheScanner {
     }
 
     /// Folders the AI tools' catalog reports or cleans; `AIStorage` owns them.
-    private static func aiClaimed(home: URL) -> [String] {
+    static func aiClaimed(home: URL) -> [String] {
         let paths = AITool.catalog.flatMap { $0.footprint + $0.cleanable.flatMap(\.paths) } + AITool.sharedCaches.flatMap(\.paths)
         return paths.map { PathKey.fold(PathGuard.realPath($0.url(home: home)) ?? $0.url(home: home).path(percentEncoded: false)) }
     }

@@ -24,8 +24,11 @@ struct UserRuleStore: Sendable {
 
     static let schemaVersion = 1
     let url: URL
+    /// The home the rules are relative to.
+    let home: URL
 
     init(home: URL) {
+        self.home = home
         url = home.appending(path: "Library/Application Support/Macbak/user-rules.json")
     }
 
@@ -36,8 +39,12 @@ struct UserRuleStore: Sendable {
         return .rules(Set(stored.folders))
     }
 
-    /// Adds the folder. False when the file is unreadable (it stays as it is) or the lock or the write failed.
-    func approve(_ relative: String) -> Bool { change { _ = $0.insert(relative) } }
+    /// Adds the folder. False when the path is not a plain relative folder path (`RulePath.isWellFormed`), the file is
+    /// unreadable (it stays as it is), or the lock or the write failed.
+    func approve(_ relative: String) -> Bool {
+        guard RulePath.isWellFormed(relative) else { return false }
+        return change { _ = $0.insert(relative) }
+    }
 
     /// Takes the folder away. False likewise.
     func revoke(_ relative: String) -> Bool { change { _ = $0.remove(relative) } }
