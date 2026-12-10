@@ -29,8 +29,9 @@ enum Command {
     /// - Parameters:
     ///   - environment: added to the inherited environment; nil runs with it unchanged.
     ///   - maxBytes: output past this ends the process and answers nil, so a huge listing cannot fill memory.
+    ///   - input: written to the command's standard input, then closed; for what must not show in its arguments.
     static func run(_ executable: String, _ arguments: [String], timeout: Duration, environment: [String: String]? = nil,
-                    maxBytes: Int? = nil) -> Output? {
+                    maxBytes: Int? = nil, input: Data? = nil) -> Output? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
@@ -38,10 +39,20 @@ enum Command {
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
+        let inputPipe = input.map { _ in Pipe() }
+        process.standardInput = inputPipe ?? FileHandle.nullDevice
         let exited = DispatchSemaphore(value: 0)
         process.terminationHandler = { _ in exited.signal() }
         do { try process.run() } catch { return nil }
+        if let input, let inputPipe {
+            // On a thread of its own: a command that reads slowly must not hold the caller past its deadline.
+            // A command that already ended must not take the app down with SIGPIPE.
+            _ = fcntl(inputPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+            Thread {
+                try? inputPipe.fileHandleForWriting.write(contentsOf: input)
+                try? inputPipe.fileHandleForWriting.close()
+            }.start()
+        }
 
         // Read on another thread, all the way to the end so a large output never fills the pipe and stalls the process.
         // A thread of its own, not a GCD worker: callers block a pool thread each while they wait here, and once they

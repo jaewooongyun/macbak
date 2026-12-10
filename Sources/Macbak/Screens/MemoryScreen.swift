@@ -25,7 +25,7 @@ struct MemoryScreen: View {
             VStack(spacing: Theme.gutter) {
                 if let memory = system.memory {
                     compositionCard(memory).riseIn(0)
-                    MemoryMapCard(apps: system.running, simulators: simulators ?? [], machines: system.machines).riseIn(1)
+                    MemoryMapCard(apps: system.running, simulators: simulators ?? [], machines: system.machines, processes: system.processes).riseIn(1)
                     LiquidGrid(minimumColumnWidth: 260, maximumColumns: 3) {
                         if Self.showsSimulators(environment, simulators) {
                             simulatorCard.riseIn(4).gridSpan(2)

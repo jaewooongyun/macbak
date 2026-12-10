@@ -120,6 +120,15 @@ enum SnapshotRunner {
             // The last look before deleting: every row ticked, the simulator's loss said again under its path.
             failures += render(ConfirmCleanupSheet(items: CleanupCandidate.samples.filter(\.isSelectable), confirm: { true }),
                                size: .zero, look: look, to: outputDirectory.appendingPathComponent("confirm-\(name).png"))
+            // The memory map with example programs, at the top and opened into the browser's pages: the real screen shows
+            // this Mac's apps, which a picture for others must not.
+            let sample = MemoryMap.sample()
+            for (opened, suffix) in [(nil as String?, ""), ("app.9000001", "-browser")] {
+                let card = MemoryMapCard(apps: sample.apps, simulators: sample.simulators, machines: [], processes: sample.processes,
+                                         opened: opened, browsers: ["com.apple.Safari"])
+                    .padding(24).frame(width: 1060)
+                failures += render(card, size: .zero, look: look, to: outputDirectory.appendingPathComponent("memory-map\(suffix)-\(name).png"))
+            }
             failures += render(GlyphCatalog(system: system, usage: usage, limited: limited), size: .zero, look: look, to: outputDirectory.appendingPathComponent("glyphs-\(name).png"))
             failures += render(VitalsExamples(), size: .zero, look: look, to: outputDirectory.appendingPathComponent("vitals-examples-\(name).png"))
         }

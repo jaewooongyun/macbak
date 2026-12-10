@@ -50,7 +50,7 @@ cat > "$PLIST" <<'PLIST'
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSAppleEventsUsageDescription</key><string>휴지통을 비울 때 Finder에 "휴지통 비우기"를 요청합니다. 다른 일에는 Finder를 제어하지 않습니다.</string>
+<key>NSAppleEventsUsageDescription</key><string>휴지통을 비울 때 Finder에 "휴지통 비우기"를 요청하고, 메모리 지도에서 "열린 탭 보기"나 "고른 탭 닫기"를 누를 때만 그 브라우저에 탭 목록을 묻거나 고른 탭을 닫습니다. 탭 제목과 주소는 저장하지 않습니다.</string>
 </dict></plist>
 PLIST
 pb() { /usr/libexec/PlistBuddy -c "$1" "$PLIST"; }
