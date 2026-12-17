@@ -58,6 +58,8 @@ enum SnapshotRunner {
                                          explorer: CacheExplorer(fixture: .exploring(done: 2, total: 4, current: ".cache/codex-runtimes")),
                                          spaceMap: .sample)
 
+        // No update card: these pictures show the screens as they are on any day.
+        let news = ReleaseNews(fixture: nil, showsCard: false)
         let looks: [(String, NSAppearance.Name)] = [("light", .aqua), ("dark", .darkAqua)]
         // Default size plus the window's minimum and a wide window, to check how layouts respond to width.
         let sizes: [(String, NSSize)] = [("", NSSize(width: 1180, height: 800)), ("-min", NSSize(width: 760, height: 560)), ("-wide", NSSize(width: 1680, height: 1000))]
@@ -66,13 +68,13 @@ enum SnapshotRunner {
             for screen in Screen.allCases {
                 for (suffix, size) in sizes where suffix.isEmpty || name == "light" {
                     let view = ContentView(selection: screen).environment(system).environment(loop).environment(ai).environment(usage).environment(aiStorage)
-                        .environment(cleanup).environment(CleanupRunner()).environment(AppNavigation())
+                        .environment(cleanup).environment(CleanupRunner()).environment(AppNavigation()).environment(news)
                     failures += render(view, size: size, look: look, to: outputDirectory.appendingPathComponent("\(screen.rawValue)-\(name)\(suffix).png"))
                 }
                 // The clean-up groups sit below the fold; a tall render shows all of them at once.
                 if screen == .disk {
                     let view = ContentView(selection: screen).environment(system).environment(loop).environment(ai).environment(usage).environment(aiStorage)
-                        .environment(cleanup).environment(CleanupRunner()).environment(AppNavigation())
+                        .environment(cleanup).environment(CleanupRunner()).environment(AppNavigation()).environment(news)
                     failures += render(view, size: NSSize(width: 1180, height: 3600), look: look, to: outputDirectory.appendingPathComponent("disk-\(name)-tall.png"))
                     // The narrowest window too, where the folded group's icons must still sit on the list rows' column.
                     if name == "light" {
@@ -84,13 +86,13 @@ enum SnapshotRunner {
             for (screen, suffix, size) in [(Screen.glance, "", NSSize(width: 1180, height: 800)), (.glance, "-min-tall", NSSize(width: 760, height: 1700)),
                                            (.aiActivity, "", NSSize(width: 1180, height: 800))] where suffix.isEmpty || name == "light" {
                 let view = ContentView(selection: screen).environment(system).environment(loop).environment(ai).environment(off).environment(aiStorage)
-                    .environment(cleanup).environment(CleanupRunner()).environment(AppNavigation())
+                    .environment(cleanup).environment(CleanupRunner()).environment(AppNavigation()).environment(news)
                 failures += render(view, size: size, look: look, to: outputDirectory.appendingPathComponent("\(screen.rawValue)-off-\(name)\(suffix).png"))
             }
             // .zero = size to fit, the way the real menu bar panel sizes itself (a fixed height hid a truncation bug).
             func panel(_ usage: AIUsage, open: String? = nil) -> some View {
                 MenuBarPanel(openAIRow: open).environment(system).environment(loop).environment(ai).environment(usage).environment(aiStorage)
-                    .environment(cleanup).environment(CleanupRunner()).environment(AppNavigation())
+                    .environment(cleanup).environment(CleanupRunner()).environment(AppNavigation()).environment(news)
             }
             failures += render(panel(off), size: .zero, look: look, to: outputDirectory.appendingPathComponent("menubar-\(name).png"))
             // Usage on: the AI module turns into a line per window; then the tools row open, and the limit, behind and signed out.
@@ -103,13 +105,13 @@ enum SnapshotRunner {
             }
             // Rendered from inside the built app, whose bundle would turn a real updater on; this one never starts.
             let updater = AppUpdater.disabled(reason: "미리 보기에서는 업데이트를 확인하지 않습니다.")
-            let settings = SettingsView().environment(AppNavigation()).environment(system).environment(MenuBarSettings(defaults: nil)).environment(off).environment(updater)
+            let settings = SettingsView().environment(AppNavigation()).environment(news).environment(system).environment(MenuBarSettings(defaults: nil)).environment(off).environment(updater)
                 .environment(CleanupSettings(defaults: nil)).environment(cleanup)
             failures += render(settings, size: .zero, look: look, to: outputDirectory.appendingPathComponent("settings-\(name).png"))
             // Everything on: the widest menu bar item, whose preview once overflowed the settings window.
             let everything = MenuBarSettings(defaults: nil)
             everything.content = MenuBarContent(cpu: true, memory: true, disk: true, ai: true, value: true, graph: true)
-            failures += render(SettingsView().environment(AppNavigation()).environment(system).environment(everything).environment(usage).environment(updater)
+            failures += render(SettingsView().environment(AppNavigation()).environment(news).environment(system).environment(everything).environment(usage).environment(updater)
                 .environment(CleanupSettings(defaults: nil)).environment(cleanup), size: .zero, look: look,
                                to: outputDirectory.appendingPathComponent("settings-all-\(name).png"))
             // A clean-up part way, as the menu bar panel shows it, with its stop button.

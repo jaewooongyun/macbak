@@ -56,6 +56,12 @@ enum MainWindow {
         open(id: "main")
         NSApp.activate()
     }
+
+    /// Asks for a sheet and brings the main window forward to show it.
+    static func showSheet(_ kind: SheetRequest.Kind, navigation: AppNavigation) {
+        navigation.requestSheet(kind)
+        if let open { show(using: open) }
+    }
 }
 
 /// Quitting from the Dock or with ⌘Q leaves Macbak running in the menu bar: its windows close and it leaves the Dock.
@@ -123,6 +129,9 @@ enum DockIcon {
 @Observable
 final class AppNavigation {
     var requested: Screen?
+    /// A sheet asked for from anywhere (the sidebar, the Help menu). The main window shows it
+    /// and clears it; see `requestSheet`.
+    private(set) var sheet: SheetRequest?
     /// The Settings tab shown; set before opening Settings for a section on one tab.
     var settingsTab = SettingsTab.general
 
@@ -133,6 +142,32 @@ final class AppNavigation {
         NSApp.activate()
         openSettings()
     }
+
+    /// Asks the main window for a sheet. A newer request replaces an older one.
+    func requestSheet(_ kind: SheetRequest.Kind, now: Date = .now) {
+        sheet = SheetRequest(kind: kind, expires: now.addingTimeInterval(SheetRequest.lifetime))
+    }
+
+    /// Clears the request the caller handled, and only that one: a newer request that came in meanwhile stays.
+    func finishSheet(_ id: UUID) {
+        if sheet?.id == id { sheet = nil }
+    }
+}
+
+/// One request for a main-window sheet. It runs out after a minute, so a sheet asked for while the window was busy or
+/// closed does not pop up much later.
+struct SheetRequest: Equatable {
+    enum Kind: String, Identifiable {
+        case news
+        var id: Self { self }
+    }
+
+    static let lifetime: TimeInterval = 60
+    let id = UUID()
+    let kind: Kind
+    let expires: Date
+
+    func isLive(at now: Date) -> Bool { now < expires }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -198,6 +233,7 @@ struct MacbakApp: App {
     @State private var cleanupSettings: CleanupSettings
     @State private var navigation: AppNavigation
     @State private var updater = AppUpdater(bundle: .main)
+    @State private var news = ReleaseNews(bundle: .main, defaults: .standard)
 
     init() {
         // Started here, not in a view, so monitoring and the loop keep running with the window closed.
@@ -267,6 +303,7 @@ struct MacbakApp: App {
                 .environment(cleanup)
                 .environment(runner)
                 .environment(navigation)
+                .environment(news)
                 .frame(minWidth: 760, minHeight: 560)
         }
         .defaultSize(width: 1180, height: 800)
@@ -278,6 +315,9 @@ struct MacbakApp: App {
             CommandGroup(after: .toolbar) {
                 Button("새로 고침") { system.refreshAll() }
                     .keyboardShortcut("r")
+            }
+            CommandGroup(replacing: .help) {
+                Button("업데이트 소식…") { MainWindow.showSheet(.news, navigation: navigation) }
             }
         }
 

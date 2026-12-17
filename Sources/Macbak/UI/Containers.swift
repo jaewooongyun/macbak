@@ -145,6 +145,51 @@ struct InfoButton: View {
     }
 }
 
+/// The top of a sheet and of Settings: a small line (what this is, with something on its right such as a date or a link)
+/// above a large title. One shape for every sheet, so none needs a coloured tile or an icon to say what it is.
+struct SheetHeader<Trailing: View>: View {
+    let eyebrow: String
+    var tint: Color = .accentColor
+    var info: String?
+    let title: String
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(eyebrow).font(.caption.weight(.semibold).monospacedDigit()).foregroundStyle(tint)
+                if let info { InfoButton(text: info) }
+                Spacer(minLength: 8)
+                trailing.font(.caption).foregroundStyle(.secondary)
+            }
+            Text(title).font(.title2.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+        }
+    }
+}
+
+extension SheetHeader where Trailing == EmptyView {
+    init(eyebrow: String, tint: Color = .accentColor, info: String? = nil, title: String) {
+        self.init(eyebrow: eyebrow, tint: tint, info: info, title: title) { EmptyView() }
+    }
+}
+
+/// A scroll view as tall as its content up to `maxHeight`, for sheets, whose height comes from their content: a plain
+/// ScrollView there either takes all the height it is offered or none.
+struct CappedScrollView<Content: View>: View {
+    let maxHeight: CGFloat
+    @ViewBuilder let content: Content
+    @State private var height: CGFloat = 0
+
+    var body: some View {
+        ScrollView {
+            content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(height: min(max(height, 1), maxHeight))
+    }
+}
+
 /// The trailing mark of a tile: a quiet chevron saying the tile opens a screen. No bubble: the tile itself is the button.
 struct OpenHint: View {
     var body: some View {

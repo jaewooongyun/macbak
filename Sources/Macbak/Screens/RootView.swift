@@ -60,6 +60,10 @@ struct ContentView: View {
     /// False while the window is closed or minimized. A closed `Window` scene keeps its views alive, so without this
     /// the hidden screen kept re-rendering on every sample.
     @State private var shown = true
+    /// This window, for whether a sheet is already attached to it.
+    @State private var window: NSWindow?
+    @State private var sheet: SheetRequest.Kind?
+    @State private var waitingForSheet: Task<Void, Never>?
 
     init(selection: Screen = .glance) {
         _selection = State(initialValue: selection)
@@ -93,6 +97,30 @@ struct ContentView: View {
         navigation.requested = nil
         zoom = nil
         selection = requested
+    }
+
+    /// Shows the sheet asked for once this window is on screen and free. A sheet already attached (the clean-up
+    /// confirmation, or the other one of these) is waited out, checking every half second; a request that runs out
+    /// meanwhile is dropped, and one replaced meanwhile is left for the next call.
+    private func takeSheet() {
+        // A wait stops when the window closes or is minimized; it starts again when the window comes back.
+        waitingForSheet?.cancel()
+        guard shown, let request = navigation.sheet else { return }
+        if sheet == request.kind {
+            navigation.finishSheet(request.id)
+            return
+        }
+        waitingForSheet = Task {
+            while window?.attachedSheet != nil, request.isLive(at: .now) {
+                try? await Task.sleep(for: .milliseconds(500))
+                if Task.isCancelled { return }
+            }
+            // The window is asked as well: it may have gone to the Dock before `shown` caught up. A window not yet joined
+            // or still opening is not refused, or a first request would wait for a new one.
+            guard !Task.isCancelled, shown, window?.isMiniaturized != true, navigation.sheet?.id == request.id else { return }
+            navigation.finishSheet(request.id)
+            if request.isLive(at: .now) { sheet = request.kind }
+        }
     }
 
     /// The pages on screen: during a zoom the page left behind stays, under the growing one. Keyed by screen, so the
@@ -154,11 +182,21 @@ struct ContentView: View {
             }
         }
         .background(WindowShownReader(shown: $shown))
+        .background(HostWindowReader { window = $0 })
+        .sheet(item: $sheet) { kind in
+            MainSheet(kind: kind) { screen in
+                zoom = nil
+                selection = screen
+            }
+        }
         .onAppear {
             MainWindow.open = openWindow
             takeRequest()
+            takeSheet()
         }
         .onChange(of: navigation.requested) { takeRequest() }
+        .onChange(of: navigation.sheet) { takeSheet() }
+        .onChange(of: shown) { takeSheet() }
     }
 }
 
@@ -279,6 +317,7 @@ private struct LiquidSidebar: View {
     /// on the selected row would not change for that row, and one on every row would bounce the row being left too.
     @State private var bounces: [Screen: Int] = [:]
     @State private var pressingSelected = false
+    @Environment(\.sidebarFit) private var reportFit
 
     /// Read from the geometry closure, which runs off the main actor.
     nonisolated private static let space = "sidebar"
@@ -314,9 +353,16 @@ private struct LiquidSidebar: View {
             }
             .coordinateSpace(.named(Self.space))
             .padding(.horizontal, 10)
-            Spacer(minLength: 0)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(SidebarFit.space)) } action: { reportFit?("rows", $0) }
+            // Given all the height the rows leave, so it can tell whether the card fits.
+            SidebarFoot(selection: $selection)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 10)
+                .frame(maxHeight: .infinity, alignment: .bottom)
         }
         .frame(maxHeight: .infinity, alignment: .top)
+        .coordinateSpace(.named(SidebarFit.space))
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { reportFit?("column", CGRect(origin: .zero, size: $0)) }
         .focusable()
         .focused($focused)
         .focusEffectDisabled()

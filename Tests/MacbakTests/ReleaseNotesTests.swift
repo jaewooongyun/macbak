@@ -141,7 +141,7 @@ import Testing
     }
 }
 
-/// Which version's news the sidebar card shows.
+/// Which version's news the sidebar card shows, and the main window's sheet requests.
 @MainActor
 @Suite struct ReleaseNewsTests {
     private static func notes(_ versions: String...) -> [ReleaseNotes] {
@@ -227,5 +227,15 @@ import Testing
 
     @Test func noLastLaunchListsNothing() {
         withDefaults { #expect(news($0).skipped.isEmpty) }
+    }
+
+    // MARK: Sheet requests
+
+    @Test func aSecondRequestReplacesTheFirst() {
+        let navigation = AppNavigation()
+        navigation.requestSheet(.news)
+        let first = navigation.sheet?.id
+        navigation.requestSheet(.news)
+        #expect(navigation.sheet?.kind == .news && navigation.sheet?.id != first)
     }
 }
