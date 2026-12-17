@@ -111,7 +111,9 @@ enum SnapshotRunner {
             // Everything on: the widest menu bar item, whose preview once overflowed the settings window.
             let everything = MenuBarSettings(defaults: nil)
             everything.content = MenuBarContent(cpu: true, memory: true, disk: true, ai: true, value: true, graph: true)
-            failures += render(SettingsView().environment(AppNavigation()).environment(news).environment(system).environment(everything).environment(usage).environment(updater)
+            let menuBarPane = AppNavigation()
+            menuBarPane.settingsTab = .menuBar
+            failures += render(SettingsView().environment(menuBarPane).environment(news).environment(system).environment(everything).environment(usage).environment(updater)
                 .environment(CleanupSettings(defaults: nil)).environment(cleanup), size: .zero, look: look,
                                to: outputDirectory.appendingPathComponent("settings-all-\(name).png"))
             // A clean-up part way, as the menu bar panel shows it, with its stop button.

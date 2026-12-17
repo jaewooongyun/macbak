@@ -1,136 +1,180 @@
 import SwiftUI
 
-enum SettingsTab: Hashable { case general, cleanupAges, rules }
+enum SettingsTab: String, CaseIterable, Hashable { case general, menuBar, cleanupAges, rules, updates, help
 
-struct SettingsView: View {
-    @Environment(AppNavigation.self) private var navigation
-
-    var body: some View {
-        @Bindable var navigation = navigation
-        TabView(selection: $navigation.settingsTab) {
-            GeneralSettingsView()
-                .tabItem { Label("일반", systemImage: "gearshape") }
-                .tag(SettingsTab.general)
-            CleanupAgesView()
-                .tabItem { Label("정리 기준", systemImage: "clock.arrow.circlepath") }
-                .tag(SettingsTab.cleanupAges)
-            UserRulesView()
-                .tabItem { Label("기기 AI 규칙", systemImage: "sparkles") }
-                .tag(SettingsTab.rules)
+    var title: String {
+        switch self {
+        case .general: "일반"
+        case .menuBar: "메뉴 막대"
+        case .cleanupAges: "정리 기준"
+        case .rules: "기기 AI 규칙"
+        case .updates: "업데이트"
+        case .help: "도움"
         }
-        .frame(width: 460)
-        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    var symbol: String {
+        switch self {
+        case .general: "gearshape"
+        case .menuBar: "menubar.rectangle"
+        case .cleanupAges: "clock.arrow.circlepath"
+        case .rules: "sparkles"
+        case .updates: "newspaper"
+        case .help: "exclamationmark.bubble"
+        }
     }
 }
 
-/// The menu bar item and updates.
-struct GeneralSettingsView: View {
-    @Environment(MenuBarSettings.self) private var settings
-    @Environment(AIUsage.self) private var usage
+/// Settings in two columns: the list of panes on the left, the chosen pane on the right. The content is a fixed
+/// 720×560; a pane taller than that scrolls, so the window never runs past a laptop screen.
+struct SettingsView: View {
+    @Environment(AppNavigation.self) private var navigation
     @Environment(AppUpdater.self) private var updater
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.settingsFit) private var reportFit
+    @FocusState private var listFocused: Bool
+
+    static let size = CGSize(width: 720, height: 560)
 
     var body: some View {
-        @Bindable var settings = settings
-        Form {
-            Section {
-                Toggle(isOn: $settings.isShown) {
-                    HStack(spacing: 6) {
-                        Text("메뉴 막대에 Macbak 보기")
-                        InfoButton(text: "보이는 동안에는 Dock 이나 ⌘Q 로 종료해도 창만 닫히고 메뉴 막대에 남습니다. 완전히 끝내려면 패널의 '종료'를 누릅니다. 숨기면 Dock 에 늘 있고 평소처럼 종료됩니다.")
-                    }
-                }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            Section {
-                Toggle(isOn: $settings.content.cpu) {
-                    Label("CPU (Mac 전체)", systemImage: "gauge.with.dots.needle.50percent")
-                }
-                Toggle(isOn: $settings.content.memory) {
-                    Label("메모리 사용률", systemImage: "memorychip")
-                }
-                Toggle(isOn: $settings.content.disk) {
-                    Label("디스크 남은 공간", systemImage: "internaldrive")
-                }
-                // Needs an account turned on below; once on, it can always be turned off.
-                let noAccount = !settings.content.ai && !usage.accounts.contains(where: \.isOn)
-                Toggle(isOn: $settings.content.ai) {
-                    Label("AI 사용량", systemImage: "bubble.left")
-                    if noAccount { Text("아래 'AI 사용량'에서 계정을 켜면 고를 수 있습니다") }
-                }
-                .disabled(noAccount)
-            } header: {
-                Text("보이는 항목")
-            }
-            .disabled(!settings.isShown)
-
-            Section {
-                Toggle("숫자", isOn: $settings.content.value)
-                Toggle("움직이는 그래프", isOn: $settings.content.graph)
-            } header: {
-                Text("표시 방식")
-            }
-            .disabled(!settings.isShown
-                      || (!settings.content.cpu && !settings.content.memory && !settings.content.disk && !settings.content.ai))
-
-            Section("미리 보기") {
-                MenuBarPreview()
-            }
-            .opacity(settings.isShown ? 1 : 0.4)
-
-            Section {
-                ForEach(usage.accounts) { account in
-                    Toggle(isOn: Binding(get: { account.isOn }, set: { usage.setOn($0, for: account.id) })) {
-                        Text(account.name)
-                        if let status = usageStatus(account) { Text(status) }
-                    }
-                    .disabled(!account.isOn && UsageReader.installed(account.source).isEmpty)
-                }
-            } header: {
-                HStack(spacing: 6) {
-                    Text("AI 사용량")
-                    InfoButton(text: Self.usageInfo)
-                }
-            } footer: {
-                Text("Claude Code와 GPT CLI에 로그인한 계정을 그대로 씁니다. Macbak에서 계정을 따로 입력하지 않습니다.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            Section {
-                LabeledContent("현재 버전", value: updater.version)
-                Toggle("자동으로 확인", isOn: Binding(get: { updater.automaticallyChecks }, set: { updater.setAutomaticallyChecks($0) }))
-                Toggle("새 버전을 자동으로 받아 설치",
-                       isOn: Binding(get: { updater.automaticallyInstalls }, set: { updater.setAutomaticallyInstalls($0) }))
-                    .disabled(!updater.automaticallyChecks)
-                Button("지금 확인") { updater.checkNow() }
-                    .disabled(!updater.canCheck)
-            } header: {
-                HStack(spacing: 6) {
-                    Text("업데이트")
-                    InfoButton(text: (!updater.automaticallyChecks
-                        ? "자동 확인이 꺼져 있어 '지금 확인'을 누를 때만 새 버전을 확인합니다."
-                        : updater.automaticallyInstalls
-                        // Sparkle installs a downloaded update on a real quit, and asks after a week without one.
-                        ? "하루에 한 번 새 버전을 확인해 미리 받아 두고, 앱을 완전히 끝낼 때(패널의 '종료' 등) 설치합니다. 일주일 넘게 끝내지 않으면 설치할지 묻습니다."
-                        : "하루에 한 번 새 버전을 확인하고 있으면 설치할지 묻습니다.")
-                        + " 업데이트를 확인하고 내려받을 때만 GitHub의 배포 위치에 접속합니다.")
-                }
-            } footer: {
-                // Why updates cannot be checked at all, a state and not an explanation.
-                if let reason = updater.disabledReason {
-                    Text(reason)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.leading)
+        VStack(alignment: .leading, spacing: 20) {
+            SheetHeader(eyebrow: "Macbak \(updater.version)", title: "설정")
+            HStack(alignment: .top, spacing: 28) {
+                list.frame(width: 180)
+                ScrollView {
+                    // One stack: a pane's body is several sections, and modifiers on it would go to each section.
+                    VStack(alignment: .leading, spacing: 0) { pane }
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.trailing, 4)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { reportFit?(navigation.settingsTab, $0, nil) }
                 }
+                .scrollBounceBehavior(.basedOnSize)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { reportFit?(navigation.settingsTab, nil, $0) }
             }
-            .disabled(updater.disabledReason != nil)
         }
-        .formStyle(.grouped)
+        .padding(24)
+        .frame(width: Self.size.width, height: Self.size.height, alignment: .topLeading)
+        .toggleStyle(TrailingSwitch())
+        // Settings can open before the main window or the menu bar panel has: let a sheet request from here open it.
+        .onAppear { if MainWindow.open == nil { MainWindow.open = openWindow } }
+    }
+
+    private var list: some View {
+        @Bindable var navigation = navigation
+        return VStack(alignment: .leading, spacing: 2) {
+            ForEach(SettingsTab.allCases, id: \.self) { tab in
+                if tab == .help { Divider().padding(.horizontal, 8).padding(.vertical, 6) }
+                Button { navigation.settingsTab = tab } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: tab.symbol)
+                            .font(.system(size: 15))
+                            .foregroundStyle(tab == .help ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                            .frame(width: 24)
+                        Text(tab.title)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(minHeight: 32)
+                    .background {
+                        if tab == navigation.settingsTab {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.07))
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(tab == navigation.settingsTab ? .isSelected : [])
+            }
+        }
+        .focusable()
+        .focused($listFocused)
+        .focusEffectDisabled()
+        .onKeyPress(.downArrow) { step(1) }
+        .onKeyPress(.upArrow) { step(-1) }
+    }
+
+    @ViewBuilder
+    private var pane: some View {
+        switch navigation.settingsTab {
+        case .general: GeneralSettingsView()
+        case .menuBar: MenuBarSettingsView()
+        case .cleanupAges: CleanupAgesView()
+        case .rules: UserRulesView()
+        case .updates: UpdateSettingsView()
+        case .help: HelpSettingsView()
+        }
+    }
+
+    private func step(_ offset: Int) -> KeyPress.Result {
+        let tabs = SettingsTab.allCases
+        guard let index = tabs.firstIndex(of: navigation.settingsTab) else { return .ignored }
+        navigation.settingsTab = tabs[min(max(index + offset, 0), tabs.count - 1)]
+        return .handled
+    }
+}
+
+extension EnvironmentValues {
+    /// Told a pane's content height or its viewport height as they change; nil outside the snapshot runner.
+    @Entry var settingsFit: ((SettingsTab, CGFloat?, CGFloat?) -> Void)? = nil
+}
+
+// MARK: - Pane parts
+
+/// Every switch in Settings sits at the row's trailing edge, after its label.
+private struct TrailingSwitch: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 8) {
+            configuration.label
+            Spacer(minLength: 8)
+            // No label of its own: VoiceOver already names the switch from the row's label (measured with AX), and giving
+            // it the label too made it read twice.
+            Toggle("", isOn: configuration.$isOn).labelsHidden().toggleStyle(.switch)
+        }
+    }
+}
+
+/// A titled group of rows split by hairlines, the shape of every pane.
+struct SettingsSection<Content: View>: View {
+    var title: String?
+    var info: String?
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let title {
+                HStack(spacing: 6) {
+                    Text(title).font(.headline)
+                    if let info { InfoButton(text: info) }
+                }
+                .padding(.bottom, 6)
+            }
+            // A Group hands its modifiers to each row, so every row gets the height and the hairline under it.
+            Group { content }
+                .frame(minHeight: 34)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .bottom) { Divider() }
+        }
+        .padding(.bottom, 22)
+    }
+}
+
+/// Settings that are not about one screen: the AI accounts whose usage Macbak reads.
+struct GeneralSettingsView: View {
+    @Environment(AIUsage.self) private var usage
+
+    var body: some View {
+        SettingsSection(title: "AI 사용량", info: Self.usageInfo) {
+            ForEach(usage.accounts) { account in
+                Toggle(isOn: Binding(get: { account.isOn }, set: { usage.setOn($0, for: account.id) })) {
+                    HStack(spacing: 8) {
+                        Text(account.name)
+                        Spacer(minLength: 8)
+                        if let status = usageStatus(account) { Text(status).foregroundStyle(.secondary) }
+                    }
+                }
+                .disabled(!account.isOn && UsageReader.installed(account.source).isEmpty)
+            }
+        }
     }
 
     private func usageStatus(_ account: UsageAccount) -> String? {
@@ -142,11 +186,67 @@ struct GeneralSettingsView: View {
     }
 
     static let usageInfo = """
+        Claude Code와 GPT CLI에 로그인한 계정을 그대로 씁니다. Macbak에서 계정을 따로 입력하지 않습니다.
+
         켠 계정은 Macbak이 그 도구의 프로그램(Claude Code · GPT CLI)을 잠깐 실행해 회사 서버에 남은 한도를 묻습니다. \
-        프로그램이 이미 로그인한 정보를 그대로 쓰고, Macbak은 로그인 정보와 대화 내용을 읽지 않습니다. 묻는 동안 대화 기록은 남지 않습니다.
+        Macbak은 로그인 정보와 대화 내용을 읽지 않습니다. 묻는 동안 대화 기록도 남지 않습니다.
 
         창이나 패널이 열려 있거나 이 Mac에서 대화 중이면 2분마다, 그 밖에는 15분마다 묻습니다. 화면이 잠겼거나 잠자는 동안에는 묻지 않습니다.
         """
+}
+
+/// The menu bar item: whether it shows, what it shows and how, with a live preview.
+struct MenuBarSettingsView: View {
+    @Environment(MenuBarSettings.self) private var settings
+    @Environment(AIUsage.self) private var usage
+    @Environment(AppNavigation.self) private var navigation
+
+    var body: some View {
+        @Bindable var settings = settings
+        SettingsSection {
+            Toggle(isOn: $settings.isShown) {
+                HStack(spacing: 6) {
+                    Text("메뉴 막대에 Macbak 보기")
+                    InfoButton(text: "보이는 동안에는 Dock이나 ⌘Q로 종료해도 창만 닫히고 메뉴 막대에 남습니다. 완전히 끝내려면 패널의 '종료'를 누릅니다. 숨기면 Dock에 늘 있고 평소처럼 종료됩니다.")
+                }
+            }
+        }
+
+        SettingsSection(title: "보이는 항목") {
+            item("CPU (Mac 전체)", "gauge.with.dots.needle.50percent", $settings.content.cpu)
+            item("메모리 사용률", "memorychip", $settings.content.memory)
+            item("디스크 남은 공간", "internaldrive", $settings.content.disk)
+            // Needs an account turned on in 일반; once on, it can always be turned off.
+            let noAccount = !settings.content.ai && !usage.accounts.contains(where: \.isOn)
+            // Not one Toggle: disabling it would disable the button in its label too.
+            HStack(spacing: 8) {
+                Label("AI 사용량", systemImage: "bubble.left")
+                Spacer(minLength: 8)
+                if noAccount {
+                    Button("일반 칸 열기") { navigation.settingsTab = .general }
+                        .help("일반 칸에서 AI 계정을 켜면 고를 수 있습니다")
+                }
+                Toggle("AI 사용량", isOn: $settings.content.ai).labelsHidden().toggleStyle(.switch).disabled(noAccount)
+            }
+        }
+        .disabled(!settings.isShown)
+
+        SettingsSection(title: "표시 방식") {
+            Toggle("숫자", isOn: $settings.content.value)
+            Toggle("움직이는 그래프", isOn: $settings.content.graph)
+        }
+        .disabled(!settings.isShown
+                  || (!settings.content.cpu && !settings.content.memory && !settings.content.disk && !settings.content.ai))
+
+        SettingsSection(title: "미리 보기") {
+            MenuBarPreview().padding(.vertical, 8)
+        }
+        .opacity(settings.isShown ? 1 : 0.4)
+    }
+
+    private func item(_ title: String, _ symbol: String, _ isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) { Label(title, systemImage: symbol) }
+    }
 }
 
 /// How long each kind of item waits before a clean-up may take it.
@@ -154,28 +254,24 @@ struct CleanupAgesView: View {
     @Environment(CleanupSettings.self) private var settings
 
     var body: some View {
-        Form {
-            Section {
-                ForEach(CleanupAges.Item.allCases, id: \.self) { item in
+        SettingsSection(title: "이만큼 쓰지 않은 것만 정리합니다",
+                        info: "짧게 고르면 정기 정리와 즉시 정리가 자동으로 지우는 범위도 넓어집니다. 열려 있는 파일과 실행 중인 앱은 기간과 상관없이 건드리지 않습니다. 값을 바꾸면 다시 검사해야 합니다.") {
+            ForEach(CleanupAges.Item.allCases, id: \.self) { item in
+                HStack {
+                    Text(item.title)
+                    Spacer(minLength: 8)
                     Picker(item.title, selection: Binding(get: { settings.ages[item] }, set: { settings.set(item, $0) })) {
                         ForEach(item.choices, id: \.self) { value in
                             Text("\(value)\(item.unit)").tag(value)
                         }
                     }
+                    .labelsHidden()
+                    .fixedSize()
                 }
-            } header: {
-                HStack(spacing: 6) {
-                    Text("이만큼 쓰지 않은 것만 정리합니다")
-                    InfoButton(text: "짧게 고르면 정기 정리와 즉시 정리가 자동으로 지우는 범위도 넓어집니다. 열려 있는 파일과 실행 중인 앱은 기간과 상관없이 건드리지 않습니다. 값을 바꾸면 다시 검사해야 합니다.")
-                }
-            }
-
-            Section {
-                Button("기본값으로") { settings.resetToDefaults() }
-                    .disabled(settings.ages == CleanupAges())
             }
         }
-        .formStyle(.grouped)
+        Button("기본값으로") { settings.resetToDefaults() }
+            .disabled(settings.ages == CleanupAges())
     }
 }
 
@@ -187,39 +283,27 @@ struct UserRulesView: View {
     @State private var refused = false
 
     var body: some View {
-        Form {
-            Section {
-                if state == .unreadable {
-                    Text("규칙 파일을 읽을 수 없어 규칙을 쓰지 않습니다. 파일은 그대로 둡니다.")
-                } else if state.paths.isEmpty {
-                    Text("승인한 규칙이 없습니다.").foregroundStyle(.secondary)
-                }
-                ForEach(state.paths.sorted(), id: \.self) { folder in
-                    HStack {
-                        Text("~/" + folder).lineLimit(1).truncationMode(.middle)
-                        Spacer()
-                        Button("되돌리기") { revoke(folder) }
-                            .disabled(working)
-                    }
-                }
-            } header: {
-                HStack(spacing: 6) {
-                    Text("골라서 지울 것으로 바꾼 폴더")
-                    InfoButton(text: "디스크 화면에서 \"골라서 지울 것으로 바꾸기\"를 누른 폴더가 여기 남습니다. 이 폴더는 미리 체크하지 않고 자동 정리에서도 뺍니다. 되돌리면 다시 \"지우면 안 되는 것\"이 됩니다.")
-                }
-            } footer: {
-                if refused {
-                    Text("정리하는 중에는 바꿀 수 없습니다. 끝난 뒤 다시 누르세요.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+        SettingsSection(title: "골라서 지울 것으로 바꾼 폴더",
+                        info: "디스크 화면에서 \"골라서 지울 것으로 바꾸기\"를 누른 폴더가 여기 남습니다. 이 폴더는 미리 체크하지 않고 자동 정리에서도 뺍니다. 되돌리면 다시 \"지우면 안 되는 것\"이 됩니다.") {
+            if state == .unreadable {
+                Text("규칙 파일을 읽을 수 없어 규칙을 쓰지 않습니다. 파일은 그대로 둡니다.")
+            } else if state.paths.isEmpty {
+                Text("승인한 규칙이 없습니다.").foregroundStyle(.secondary)
+            }
+            ForEach(state.paths.sorted(), id: \.self) { folder in
+                HStack {
+                    Text("~/" + folder).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Button("되돌리기") { revoke(folder) }
+                        .disabled(working)
                 }
             }
         }
-        .formStyle(.grouped)
+        if refused {
+            Text("정리하는 중에는 바꿀 수 없습니다. 끝난 뒤 다시 누르면 됩니다.").foregroundStyle(.secondary)
+        }
         // Read again when a rule is approved or taken away anywhere, the disk window included.
-        .task(id: cleanup.rulesChanged) { state = cleanup.rules() }
+        Color.clear.frame(height: 0).task(id: cleanup.rulesChanged) { state = cleanup.rules() }
     }
 
     private func revoke(_ folder: String) {
@@ -232,16 +316,92 @@ struct UserRulesView: View {
     }
 }
 
-/// The live menu bar glyph on a light and a dark strip, with its width.
+/// Sparkle's update checks, and the news bundled with this version.
+struct UpdateSettingsView: View {
+    @Environment(AppUpdater.self) private var updater
+    @Environment(AppNavigation.self) private var navigation
+
+    var body: some View {
+        SettingsSection(title: "업데이트", info: info) {
+            HStack {
+                Text("현재 버전")
+                Spacer(minLength: 8)
+                Text(updater.version).monospacedDigit().foregroundStyle(.secondary)
+                // The notes come with the app, so this works with updates off too.
+                Button("업데이트 소식") { MainWindow.showSheet(.news, navigation: navigation) }
+            }
+            Group {
+                Toggle("자동으로 확인", isOn: Binding(get: { updater.automaticallyChecks }, set: { updater.setAutomaticallyChecks($0) }))
+                Toggle("새 버전을 자동으로 받아 설치",
+                       isOn: Binding(get: { updater.automaticallyInstalls }, set: { updater.setAutomaticallyInstalls($0) }))
+                    .disabled(!updater.automaticallyChecks)
+            }
+            .disabled(updater.disabledReason != nil)
+        }
+        Button("지금 확인") { updater.checkNow() }
+            .disabled(!updater.canCheck || updater.disabledReason != nil)
+        // Why updates cannot be checked at all: a state, not an explanation.
+        if let reason = updater.disabledReason {
+            Text(reason).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 10)
+        }
+    }
+
+    private var info: String {
+        (!updater.automaticallyChecks
+            ? "자동 확인이 꺼져 있어 '지금 확인'을 누를 때만 새 버전을 확인합니다."
+            : updater.automaticallyInstalls
+            // Sparkle installs a downloaded update on a real quit, and asks after a week without one.
+            ? "하루에 한 번 새 버전을 확인해 미리 받아 두고 앱을 완전히 끝낼 때(패널의 '종료' 등) 설치합니다. 일주일 넘게 끝내지 않으면 설치할지 묻습니다."
+            : "하루에 한 번 새 버전을 확인하고 있으면 설치할지 묻습니다.")
+            + " 업데이트를 확인하고 내려받을 때만 GitHub의 배포 위치에 접속합니다."
+    }
+}
+
+/// Where to report a problem.
+struct HelpSettingsView: View {
+    @Environment(AppNavigation.self) private var navigation
+
+    var body: some View {
+        SettingsSection {
+            HStack(spacing: 6) {
+                Text("문제 보고")
+                InfoButton(text: "GitHub 공개 이슈로 올립니다. 창을 열면 이 Mac의 gh가 GitHub에 로그인한 계정을 묻고 로그인과 올리기도 GitHub에 접속합니다. gh의 사용 통계 전송은 끄고 부릅니다. 동영상 기록에만 화면 기록 권한을 씁니다.")
+                Spacer(minLength: 8)
+                Button("보고하기…") { MainWindow.showSheet(.report, navigation: navigation) }
+            }
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// Snapshots read the glyph's width here, and whether the preview warns about it.
+    @Entry var glyphFit: ((_ width: CGFloat, _ warns: Bool) -> Void)? = nil
+}
+
+/// The live menu bar glyph on a light and a dark strip, with a warning when it grows wide.
 struct MenuBarPreview: View {
+    /// Wider than this, the item may sit under the notch on a MacBook with a full menu bar.
+    static let wideGlyph: CGFloat = 200
     @Environment(SystemMonitor.self) private var system
     @Environment(MenuBarSettings.self) private var settings
     @Environment(AIUsage.self) private var usage
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.glyphFit) private var glyphFit
 
     var body: some View {
         let image = MenuBarGlyph.image(for: settings.content, system: system, usage: usage)
+        let width = image.size.width
+        let wide = width > Self.wideGlyph
         VStack(alignment: .leading, spacing: 10) {
+            // Above the strips, so it shows without scrolling the pane.
+            if wide {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Text("폭 \(Int(width))pt · 노치에 가려질 수 있습니다").foregroundStyle(.secondary)
+                    InfoButton(text: "노치가 있는 Mac에서는 메뉴 막대 아이콘이 가려질 수 있습니다. 항목이나 그래프를 줄이면 폭이 줄어듭니다.")
+                }
+                .font(.callout)
+            }
             // Side by side while the item is narrow; stacked once both strips no longer fit the window (every metric
             // with values and graphs is about 270pt), so the preview cannot widen the whole form past the window.
             ViewThatFits(in: .horizontal) {
@@ -256,6 +416,7 @@ struct MenuBarPreview: View {
             }
         }
         .animation(reduceMotion ? nil : Theme.stateChange, value: settings.content)
+        .onChange(of: width, initial: true) { glyphFit?(width, wide) }
     }
 
     private func strip(_ image: NSImage, scheme: ColorScheme) -> some View {
