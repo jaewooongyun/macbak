@@ -28,14 +28,18 @@ enum Command {
     ///   the process gets SIGTERM, then SIGKILL two seconds later, and the reading thread is abandoned if still blocked.
     /// - Parameters:
     ///   - environment: added to the inherited environment; nil runs with it unchanged.
+    ///   - inheritsEnvironment: false makes `environment` the whole environment, for a variable that must not reach the
+    ///     command at all (gh's token and host variables).
     ///   - maxBytes: output past this ends the process and answers nil, so a huge listing cannot fill memory.
     ///   - input: written to the command's standard input, then closed; for what must not show in its arguments.
     static func run(_ executable: String, _ arguments: [String], timeout: Duration, environment: [String: String]? = nil,
-                    maxBytes: Int? = nil, input: Data? = nil) -> Output? {
+                    inheritsEnvironment: Bool = true, maxBytes: Int? = nil, input: Data? = nil) -> Output? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
-        if let environment { process.environment = ProcessInfo.processInfo.environment.merging(environment) { $1 } }
+        if let environment {
+            process.environment = inheritsEnvironment ? ProcessInfo.processInfo.environment.merging(environment) { $1 } : environment
+        }
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice

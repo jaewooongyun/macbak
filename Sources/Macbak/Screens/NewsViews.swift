@@ -2,8 +2,8 @@ import SwiftUI
 
 // MARK: - Sidebar foot
 
-/// The bottom of the sidebar: the update card while this version's news is unread, then a glass capsule with Settings
-/// and the news, and the version.
+/// The bottom of the sidebar: the update card while this version's news is unread, then a glass capsule with Settings,
+/// the news and the issue report, and the version.
 /// - Note: When the window is too short for the card, only a dot on the news button is left (`ViewThatFits`). The sidebar
 ///   has no ScrollView (see `LiquidSidebar`), so nothing here may push the rows out of reach.
 struct SidebarFoot: View {
@@ -27,7 +27,7 @@ struct SidebarFoot: View {
     }
 }
 
-/// Settings and the news, then the version.
+/// Settings, the news and the issue report, then the version.
 private struct FootCapsule: View {
     /// Marks the news button: the card did not fit.
     let dot: Bool
@@ -42,6 +42,7 @@ private struct FootCapsule: View {
                 button("gearshape", "설정", help: "설정 (⌘,)") { openSettings() }
                 button("newspaper", "업데이트 소식", help: "업데이트 소식") { navigation.requestSheet(.news) }
                     .overlay(alignment: .topTrailing) { if dot { NewDot().offset(x: -5, y: 5) } }
+                button("exclamationmark.bubble", "문제 보고", help: "문제 보고", tint: .orange) { navigation.requestSheet(.report) }
             }
             .padding(3)
             .floatingGlass(in: Capsule())
@@ -261,6 +262,8 @@ struct MainSheet: View {
         switch kind {
         case .news:
             NewsSheet(go: go)
+        case .report:
+            IssueSheet()
         }
     }
 }

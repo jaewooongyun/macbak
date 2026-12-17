@@ -238,4 +238,33 @@ import Testing
         navigation.requestSheet(.news)
         #expect(navigation.sheet?.kind == .news && navigation.sheet?.id != first)
     }
+
+    @Test func aReturnToTheReportIsKeptOverTheNews() {
+        let navigation = AppNavigation()
+        navigation.requestSheet(.report, isReturn: true)
+        navigation.requestSheet(.news)
+        #expect(navigation.sheet?.kind == .report && navigation.sheet?.isReturn == true)
+    }
+
+    @Test func requestsRunOutAfterAMinute() {
+        let navigation = AppNavigation()
+        let start = Date.now
+        navigation.requestSheet(.report, isReturn: true, now: start)
+        let request = navigation.sheet!
+        #expect(request.isLive(at: start + 59) && !request.isLive(at: start + 60))
+        // A return that ran out gives way.
+        navigation.requestSheet(.news, now: start + 61)
+        #expect(navigation.sheet?.kind == .news)
+    }
+
+    @Test func finishingAnOlderRequestKeepsTheNewer() {
+        let navigation = AppNavigation()
+        navigation.requestSheet(.news)
+        let older = navigation.sheet!.id
+        navigation.requestSheet(.report)
+        navigation.finishSheet(older)
+        #expect(navigation.sheet?.kind == .report)
+        navigation.finishSheet(navigation.sheet!.id)
+        #expect(navigation.sheet == nil)
+    }
 }

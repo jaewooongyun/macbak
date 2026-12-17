@@ -58,8 +58,8 @@ enum MainWindow {
     }
 
     /// Asks for a sheet and brings the main window forward to show it.
-    static func showSheet(_ kind: SheetRequest.Kind, navigation: AppNavigation) {
-        navigation.requestSheet(kind)
+    static func showSheet(_ kind: SheetRequest.Kind, isReturn: Bool = false, navigation: AppNavigation) {
+        navigation.requestSheet(kind, isReturn: isReturn)
         if let open { show(using: open) }
     }
 }
@@ -129,7 +129,7 @@ enum DockIcon {
 @Observable
 final class AppNavigation {
     var requested: Screen?
-    /// A sheet asked for from anywhere (the sidebar, the Help menu). The main window shows it
+    /// A sheet asked for from anywhere (the sidebar, Settings, the Help menu, the capture bar). The main window shows it
     /// and clears it; see `requestSheet`.
     private(set) var sheet: SheetRequest?
     /// The Settings tab shown; set before opening Settings for a section on one tab.
@@ -143,9 +143,16 @@ final class AppNavigation {
         openSettings()
     }
 
-    /// Asks the main window for a sheet. A newer request replaces an older one.
-    func requestSheet(_ kind: SheetRequest.Kind, now: Date = .now) {
-        sheet = SheetRequest(kind: kind, expires: now.addingTimeInterval(SheetRequest.lifetime))
+    /// Asks the main window for a sheet. A newer request replaces an older one, except that a return to the issue report
+    /// from the capture bar is kept over anything else until it is shown or runs out.
+    func requestSheet(_ kind: SheetRequest.Kind, isReturn: Bool = false, now: Date = .now) {
+        // With the capture bar open the report comes back through the bar, so a recording finishes and joins first.
+        if kind == .report, !isReturn, let session = CaptureBar.session {
+            session.back()
+            return
+        }
+        if let current = sheet, current.isReturn, !isReturn, current.isLive(at: now) { return }
+        sheet = SheetRequest(kind: kind, isReturn: isReturn, expires: now.addingTimeInterval(SheetRequest.lifetime))
     }
 
     /// Clears the request the caller handled, and only that one: a newer request that came in meanwhile stays.
@@ -158,13 +165,14 @@ final class AppNavigation {
 /// closed does not pop up much later.
 struct SheetRequest: Equatable {
     enum Kind: String, Identifiable {
-        case news
+        case news, report
         var id: Self { self }
     }
 
     static let lifetime: TimeInterval = 60
     let id = UUID()
     let kind: Kind
+    let isReturn: Bool
     let expires: Date
 
     func isLive(at now: Date) -> Bool { now < expires }
@@ -234,6 +242,8 @@ struct MacbakApp: App {
     @State private var navigation: AppNavigation
     @State private var updater = AppUpdater(bundle: .main)
     @State private var news = ReleaseNews(bundle: .main, defaults: .standard)
+    /// The issue being written; kept while the app runs, so closing the sheet loses nothing.
+    @State private var issueDraft: IssueDraft
 
     init() {
         // Started here, not in a view, so monitoring and the loop keep running with the window closed.
@@ -290,6 +300,11 @@ struct MacbakApp: App {
         let navigation = AppNavigation()
         navigation.requested = ProcessInfo.processInfo.environment["MACBAK_OPEN_SCREEN"].flatMap(Screen.init(rawValue:))
         _navigation = State(initialValue: navigation)
+        // Attachment copies of drafts not touched for a day, from earlier runs of this app only.
+        let draft = IssueDraft()
+        _issueDraft = State(initialValue: draft)
+        let root = draft.root, keeping = draft.folder
+        DispatchQueue.global(qos: .utility).async { IssueDraft.removeExpired(in: root, keeping: keeping) }
     }
 
     var body: some Scene {
@@ -304,6 +319,7 @@ struct MacbakApp: App {
                 .environment(runner)
                 .environment(navigation)
                 .environment(news)
+                .environment(issueDraft)
                 .frame(minWidth: 760, minHeight: 560)
         }
         .defaultSize(width: 1180, height: 800)
@@ -318,6 +334,7 @@ struct MacbakApp: App {
             }
             CommandGroup(replacing: .help) {
                 Button("업데이트 소식…") { MainWindow.showSheet(.news, navigation: navigation) }
+                Button("문제 보고…") { MainWindow.showSheet(.report, navigation: navigation) }
             }
         }
 
