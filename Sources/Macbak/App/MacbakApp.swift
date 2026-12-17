@@ -4,13 +4,16 @@ import SwiftUI
 enum Entry {
     /// `--snapshot <dir>` renders every screen to PNG in light and dark, then exits; `--scan-report` prints a read-only scan;
     /// `--version` prints `<version> (<build>)` from the bundle, which also proves the linked frameworks load;
-    /// `--check-release-notes <file>` prints what breaks the release-note format and exits 1, or exits 0.
+    /// `--check-release-notes <file>` prints what breaks the release-note format and exits 1, or exits 0;
+    /// `--snapshot-sheets <dir>` renders the sidebar foot and the sheets, with a fit line for each, then exits.
     @MainActor static func main() {
         let args = CommandLine.arguments
         if args.contains("--version") {
             print(AppUpdater.versionText(Bundle.main.infoDictionary))
         } else if let flag = args.firstIndex(of: "--check-release-notes") {
             exit(checkReleaseNotes(args.indices.contains(flag + 1) ? args[flag + 1] : nil))
+        } else if let flag = args.firstIndex(of: "--snapshot-sheets") {
+            SnapshotRunner.runSheets(outputDirectory: URL(fileURLWithPath: args.indices.contains(flag + 1) ? args[flag + 1] : "snapshots"))
         } else if let flag = args.firstIndex(of: "--snapshot") {
             let dir = args.indices.contains(flag + 1) ? args[flag + 1] : "snapshots"
             SnapshotRunner.run(outputDirectory: URL(fileURLWithPath: dir))

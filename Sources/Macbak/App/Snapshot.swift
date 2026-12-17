@@ -139,6 +139,208 @@ enum SnapshotRunner {
         exit(failures == 0 ? 0 : 1)
     }
 
+    /// The sidebar foot at the window's default and minimum heights and at one too short for the card, then the sheets.
+    /// Each sidebar picture prints `sidebar-fit <card|dot> ok|FAIL`: ok when the foot sits below the rows and inside
+    /// the column. Exits 1 if any picture or check fails.
+    static func runSheets(outputDirectory: URL) {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        try? FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+        // The notes from the build's bundle, or from the source folder when run from the build directory.
+        let bundled = ReleaseNotes.bundled()
+        let notes = (bundled.isEmpty ? ReleaseNotes.all(in: URL(fileURLWithPath: "ReleaseNotes")) : bundled).last
+        guard let notes else {
+            print("no release notes found")
+            exit(1)
+        }
+        let news = ReleaseNews(fixture: notes, showsCard: true)
+        // A second of real samples, so the panel has its memory and disk modules and the glyph its numbers.
+        let system = SystemMonitor(interval: .milliseconds(200), pressureEvery: 1)
+        system.start()
+        spin(1)
+        system.stop()
+        let loop = LoopScheduler(system: system, defaults: nil, cleans: false, scan: { (0, 0) })
+        let ai = AIMonitor()
+        let usage = AIUsage.fixture(claude: [], codex: [])
+        let cleanup = CleanupCoordinator(fixture: [:], explorer: CacheExplorer(fixture: .idle), spaceMap: .sample)
+        let fixtures = FileManager.default.temporaryDirectory.appendingPathComponent("macbak-snapshot-\(UUID().uuidString)")
+        var failures = 0
+
+        final class Parts { var frames: [String: CGRect] = [:] }
+        for (name, look) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            for (expected, height) in [("card", 800.0), ("card", 560), ("dot", 420)] where name == "light" || height == 560 {
+                let parts = Parts()
+                let view = ContentView(selection: .glance).environment(system).environment(loop).environment(ai).environment(usage)
+                    .environment(AIStorage()).environment(cleanup).environment(CleanupRunner()).environment(AppNavigation()).environment(news)
+                    .environment(\.sidebarFit) { parts.frames[$0] = $1 }
+                failures += render(view, size: NSSize(width: 760, height: height), look: look,
+                                   to: outputDirectory.appendingPathComponent("sidebar-\(Int(height))-\(name).png"))
+                let kind = ["card", "dot"].first { parts.frames[$0] != nil } ?? "none"
+                let rows = parts.frames["rows"], foot = parts.frames[kind], column = parts.frames["column"]
+                let fits = rows.flatMap { rows in foot.flatMap { foot in column.map { foot.minY >= rows.maxY - 0.5 && foot.maxY <= $0.height + 0.5 } } } ?? false
+                let ok = fits && kind == expected
+                if !ok { failures += 1 }
+                print("sidebar-fit \(kind) \(ok ? "ok" : "FAIL") 760x\(Int(height)) \(name) rows-bottom=\(Int(rows?.maxY ?? -1)) foot=\(Int(foot?.minY ?? -1))-\(Int(foot?.maxY ?? -1)) column=\(Int(column?.height ?? -1))")
+            }
+
+            // The news sheet: two columns with a skipped version, one column when narrow, a version that only fixed
+            // things, and a build without notes. Each gets its own state, since opening the sheet marks the news seen.
+            let skipped = ReleaseNotes(version: "0.9.1", title: "", summary: "업데이트 창의 글자가 잘리지 않습니다.", features: [], fixes: [], others: [])
+            let fixesOnly = ReleaseNotes(version: "0.10.1", title: "지도의 작은 문제를 고쳤습니다", summary: "", features: [],
+                                         fixes: ["좁은 창에서도 지도 칸 이름이 잘리지 않습니다", "다크 모드에서 지도 테두리가 보입니다"], others: [])
+            let sheets: [(String, ReleaseNews, CGFloat?)] = [
+                ("news", ReleaseNews(fixture: notes, skipped: [skipped], showsCard: true), nil),
+                ("news-narrow", ReleaseNews(fixture: notes, skipped: [skipped], showsCard: true), 560),
+                ("news-fixes", ReleaseNews(fixture: fixesOnly, showsCard: true), nil),
+                ("news-empty", ReleaseNews(fixture: nil, showsCard: false), nil),
+            ]
+            for (file, state, width) in sheets {
+                let sheet = NewsSheet(go: { _ in }, width: width).environment(state).environment(AppNavigation())
+                failures += render(sheet, size: .zero, look: look, to: outputDirectory.appendingPathComponent("\(file)-\(name).png"))
+            }
+
+            // The issue report: the form signed in with two attachments, one too large, the login code, posting, and
+            // the posted issue. Example files only; gh is never run.
+            for (file, draft, status, code) in issueFixtures(in: fixtures) {
+                let sheet = IssueSheet(repository: "owner/repo", preset: status, presetCode: code, presetWaiting: code != nil)
+                    .environment(draft).environment(AppNavigation())
+                failures += render(sheet, size: .zero, look: look, to: outputDirectory.appendingPathComponent("\(file)-\(name).png"))
+            }
+        }
+        // The capture bar: waiting with two pictures taken, asking for screen recording, and recording.
+        for (name, look) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            let draft = IssueDraft(root: fixtures.appendingPathComponent("bar"))
+            for (file, session) in [("capture", CaptureSession.fixture(draft: draft, photos: 2)),
+                                    ("capture-permission", .fixture(draft: draft, permission: .ask)),
+                                    ("capture-recording", .fixture(draft: draft, recording: (42, 3_400_000)))] {
+                failures += render(CaptureBarView(session: session).padding(20), size: .zero, look: look,
+                                   to: outputDirectory.appendingPathComponent("\(file)-\(name).png"))
+            }
+        }
+        try? FileManager.default.removeItem(at: fixtures)
+        // The menu bar panel laid out for a screen's visible height, two accounts on. Each prints `panel-fit`: ok when the
+        // footer is inside the picture and the panel fits the screen less the margin; on 876 closed the modules must not
+        // scroll, on 876 open they scroll only when taller than what is left, on 700 they must scroll.
+        final class PanelHeights { var content: CGFloat = 0; var viewport: CGFloat = 0; var footer = CGRect.zero; var total: CGFloat = 0 }
+        let accounts = AIUsage.fixture(claude: [.windows([UsageWindow(minutes: 300, used: 82, resetsAt: .now + 3_150),
+                                                          UsageWindow(minutes: 10_080, used: 41, resetsAt: .now + 266_000)])],
+                                       codex: [.windows([UsageWindow(minutes: nil, used: 24, resetsAt: .now + 1_900_000)])])
+        for (name, look) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            for (visible, state, file) in [(CGFloat(876), "closed", "menubar-panel"), (876, "open", "menubar-panel-876-open"), (700, "scroll", "menubar-panel-700")]
+            where name == "light" || state == "closed" {
+                let heights = PanelHeights()
+                let view = MenuBarPanel(openAIRow: state == "closed" ? nil : "activity", visibleHeight: visible)
+                    .environment(system).environment(loop).environment(ai).environment(accounts).environment(AIStorage())
+                    .environment(cleanup).environment(CleanupRunner()).environment(AppNavigation()).environment(news)
+                    .environment(\.panelFit) { heights.content = $0; heights.viewport = $1; heights.footer = $2; heights.total = $3 }
+                failures += render(view, size: .zero, look: look, to: outputDirectory.appendingPathComponent("\(file)-\(name).png"))
+                let budget = visible - PanelLayout.margin
+                let scrolls = heights.content > heights.viewport + 0.5
+                let footerInside = heights.footer.height > 0 && heights.footer.maxY <= heights.total + 0.5
+                let shape = switch state {
+                case "closed": !scrolls
+                case "open": scrolls == (heights.content > PanelLayout.modulesHeight(content: .infinity, visible: visible, footer: heights.footer.height) + 0.5)
+                default: scrolls
+                }
+                let ok = shape && footerInside && heights.total <= budget + 0.5 && heights.content > 0
+                if !ok { failures += 1 }
+                print("panel-fit \(Int(visible)) \(state) \(ok ? "ok" : "FAIL") \(name) content=\(Int(heights.content)) viewport=\(Int(heights.viewport))"
+                      + " footer=\(Int(heights.footer.minY))-\(Int(heights.footer.maxY)) total=\(Int(heights.total)) budget=\(Int(budget)) \(scrolls ? "scrolls" : "fits")")
+            }
+        }
+        // The menu bar pane's glyph warning: none with the default item, a warning with everything on.
+        for (expected, content) in [("none", MenuBarContent()), ("warn", MenuBarContent(cpu: true, memory: true, disk: true, ai: true, value: true, graph: true))] {
+            let menuBar = MenuBarSettings(defaults: nil)
+            menuBar.content = content
+            let navigation = AppNavigation()
+            navigation.settingsTab = .menuBar
+            var reading: (width: CGFloat, warns: Bool)?
+            let view = SettingsView().environment(navigation).environment(news).environment(system).environment(menuBar)
+                .environment(accounts).environment(AppUpdater.disabled(reason: "")).environment(CleanupSettings(defaults: nil)).environment(cleanup)
+                .environment(\.glyphFit) { reading = ($0, $1) }
+            failures += render(view, size: .zero, look: .aqua, to: outputDirectory.appendingPathComponent("settings-menuBar-glyph-\(expected)-light.png"))
+            let got = reading.map { $0.warns ? "warn" : "none" } ?? "unread"
+            if got != expected { failures += 1 }
+            print("glyph-wide \(got) \(got == expected ? "ok" : "FAIL") width=\(Int(reading?.width ?? -1)) expected=\(expected)")
+        }
+        // Settings: every pane in light, and the two new ones in dark too. Updates are off here, so the updates pane
+        // shows why. Each pane prints `settings-fit ok|FAIL`: ok when the pane has a viewport inside the fixed window and
+        // its content is measured (taller content scrolls).
+        final class Heights { var content: CGFloat?; var viewport: CGFloat? }
+        let updater = AppUpdater.disabled(reason: "미리 보기에서는 업데이트를 확인하지 않습니다.")
+        for (name, look) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            for tab in SettingsTab.allCases where name == "light" || tab == .menuBar || tab == .updates || tab == .help {
+                let navigation = AppNavigation()
+                navigation.settingsTab = tab
+                let heights = Heights()
+                let view = SettingsView().environment(navigation).environment(news).environment(system).environment(MenuBarSettings(defaults: nil))
+                    .environment(usage).environment(updater).environment(CleanupSettings(defaults: nil)).environment(cleanup)
+                    .environment(\.settingsFit) { reported, content, viewport in
+                        guard reported == tab else { return }
+                        if let content { heights.content = content }
+                        if let viewport { heights.viewport = viewport }
+                    }
+                failures += render(view, size: .zero, look: look, to: outputDirectory.appendingPathComponent("settings-\(tab.rawValue)-\(name).png"))
+                let content = heights.content ?? 0, viewport = heights.viewport ?? 0
+                let ok = content > 0 && viewport > 0 && viewport <= SettingsView.size.height
+                if !ok { failures += 1 }
+                print("settings-fit \(ok ? "ok" : "FAIL") \(tab.rawValue) \(name) content=\(Int(content)) viewport=\(Int(viewport)) \(content > viewport ? "scrolls" : "fits")")
+            }
+        }
+        exit(failures == 0 ? 0 : 1)
+    }
+
+    /// The issue sheet's states, each with a draft of its own.
+    private static func issueFixtures(in folder: URL) -> [(String, IssueDraft, GitHubStatus, String?)] {
+        let originals = folder.appendingPathComponent("originals")
+        try? FileManager.default.createDirectory(at: originals, withIntermediateDirectories: true)
+        // A picture that reads as a screen: a sidebar and a few tiles.
+        let picture = originals.appendingPathComponent("screen.png")
+        if let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 480, pixelsHigh: 320, bitsPerSample: 8, samplesPerPixel: 4,
+                                      hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+            NSColor(white: 0.96, alpha: 1).setFill()
+            NSRect(x: 0, y: 0, width: 480, height: 320).fill()
+            NSColor(white: 0.86, alpha: 1).setFill()
+            for rect in [NSRect(x: 16, y: 16, width: 110, height: 288), NSRect(x: 142, y: 220, width: 322, height: 84),
+                         NSRect(x: 142, y: 120, width: 154, height: 84), NSRect(x: 310, y: 120, width: 154, height: 84)] {
+                NSBezierPath(roundedRect: rect, xRadius: 10, yRadius: 10).fill()
+            }
+            NSGraphicsContext.restoreGraphicsState()
+            try? rep.representation(using: .png, properties: [:])?.write(to: picture)
+        }
+        func sized(_ name: String, _ bytes: UInt64) -> URL {
+            let url = originals.appendingPathComponent(name)
+            FileManager.default.createFile(atPath: url.path, contents: nil)
+            if let handle = try? FileHandle(forWritingTo: url) {
+                try? handle.truncate(atOffset: bytes)
+                try? handle.close()
+            }
+            return url
+        }
+        let video = sized("clip.mp4", 2_400_000)
+        let tooLarge = sized("long.mov", 12_400_000)
+        func draft(_ files: [URL], stage: IssueDraft.Stage = .form) -> IssueDraft {
+            let draft = IssueDraft(root: folder.appendingPathComponent("drafts"))
+            draft.title = "설정 창 아래가 잘립니다"
+            draft.body = "메뉴 막대 칸을 열면 미리 보기 아래가 보이지 않습니다. 창을 늘려도 같습니다."
+            for file in files { _ = draft.add(file) }
+            draft.stage = stage
+            return draft
+        }
+        let signedIn = GitHubStatus(account: .signedIn("your-account"), supportsAttach: true, canAttach: true)
+        let issue = URL(string: "https://github.com/owner/repo/issues/43")!
+        return [
+            ("issue", draft([picture, video]), signedIn, nil),
+            ("issue-oversize", draft([picture, tooLarge]), signedIn, nil),
+            // Ten, the most: the list scrolls and the buttons stay below it.
+            ("issue-full", draft([picture, video] + Array(repeating: picture, count: 8)), signedIn, nil),
+            ("issue-login", draft([picture], stage: .login), GitHubStatus(account: .signedOut), "K7QM-4XPR"),
+            ("issue-posting", draft([picture, video], stage: .posting), signedIn, nil),
+            ("issue-done", draft([picture, video], stage: .result(.posted(issue))), signedIn, nil),
+        ]
+    }
+
     /// Returns 1 on failure so callers can count.
     private static func render<V: View>(_ view: V, size: NSSize, look: NSAppearance.Name, to url: URL) -> Int {
         // Offscreen there is no window-server backdrop; vibrant fills blended over transparency come out wrong.
