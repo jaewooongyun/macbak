@@ -15,6 +15,37 @@ struct MenuBarLabel: View {
     }
 }
 
+/// The panel's height on its screen. The modules scroll inside what is left under the menu bar once the footer, the
+/// padding and a margin at the bottom are taken, so the footer always shows. The live panel and its snapshots share it.
+enum PanelLayout {
+    static let padding: CGFloat = 14
+    static let spacing: CGFloat = 10
+    /// Kept free under the panel.
+    static let margin: CGFloat = 16
+    /// The least the modules get, on a screen too short for anything else.
+    static let minimum: CGFloat = 160
+
+    static func modulesHeight(content: CGFloat, visible: CGFloat, footer: CGFloat) -> CGFloat {
+        min(content, max(minimum, visible - margin - footer - padding * 2 - spacing))
+    }
+
+    /// `MACBAK_PANEL_VISIBLE_HEIGHT` stands in for the screen's height so a check can make the panel scroll on any
+    /// display; with it set the panel also prints a `panel-window` line with its measured heights.
+    /// A height a screen could have; anything else (`inf`, a negative, a huge number) is ignored rather than crash the log.
+    static let override = ProcessInfo.processInfo.environment["MACBAK_PANEL_VISIBLE_HEIGHT"].flatMap(Double.init)
+        .flatMap { $0.isFinite && $0 > 0 && $0 < 100_000 ? CGFloat($0) : nil }
+
+    /// What the panel may fill on a screen: below the menu bar, above the Dock.
+    @MainActor static func visibleHeight(of screen: NSScreen?) -> CGFloat {
+        override ?? (screen ?? NSScreen.main)?.visibleFrame.height ?? 800
+    }
+}
+
+extension EnvironmentValues {
+    /// Snapshots read the panel's heights here: modules content, their viewport, the footer's frame and the whole panel.
+    @Entry var panelFit: ((_ content: CGFloat, _ viewport: CGFloat, _ footer: CGRect, _ total: CGFloat) -> Void)? = nil
+}
+
 /// The panel under the menu bar item: a small "한눈에" in rounded modules — activity, memory and disk, AI use and
 /// quick clean-ups for memory, disk and AI caches — over the app's actions. It sits on the system's menu bar panel
 /// material (Liquid Glass on macOS 26).
@@ -35,6 +66,7 @@ struct MenuBarPanel: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.panelFit) private var panelFit
     /// Booted simulators, read when the panel opens; nil until then or when the read failed.
     @State private var simulators: [BootedSimulator]?
     /// The idle simulators waiting for a last look before switching off.
@@ -46,10 +78,27 @@ struct MenuBarPanel: View {
     /// The AI row opened in place: `activityRow`, the only one that folds.
     @State private var openAIRow: String?
     private static let activityRow = "activity"
+    /// Read from the geometry closures, which run off the main actor.
+    nonisolated private static let space = "panel"
+    /// Heights for `PanelLayout`: the modules as laid out, the footer, the whole panel, and the screen's visible height.
+    @State private var contentHeight: CGFloat = 0
+    @State private var footerFrame = CGRect.zero
+    @State private var totalHeight: CGFloat = 0
+    @State private var visible: CGFloat
+    @State private var window: NSWindow?
+    private let fixedVisible: CGFloat?
 
-    /// - Parameter openAIRow: the AI row open at first, for snapshots.
-    init(openAIRow: String? = nil) {
+    /// - Parameters:
+    ///   - openAIRow: the AI row open at first, for snapshots.
+    ///   - visibleHeight: a screen height to lay out for instead of the panel's screen, for snapshots.
+    init(openAIRow: String? = nil, visibleHeight: CGFloat? = nil) {
         _openAIRow = State(initialValue: openAIRow)
+        fixedVisible = visibleHeight
+        _visible = State(initialValue: visibleHeight ?? PanelLayout.visibleHeight(of: nil))
+    }
+
+    private var viewport: CGFloat {
+        max(1, PanelLayout.modulesHeight(content: contentHeight, visible: visible, footer: footerFrame.height))
     }
 
     private enum RunKind { case cleanup, simulators, trash }
@@ -63,21 +112,27 @@ struct MenuBarPanel: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            PanelModule { vitals }
-            HStack(alignment: .top, spacing: 10) {
-                if let memory = system.memory { PanelModule { memoryModule(memory) } }
-                if let disk = system.disk { PanelModule { diskModule(disk) } }
+        VStack(alignment: .leading, spacing: PanelLayout.spacing) {
+            // The modules scroll on a short screen; the footer stays below them, always in view.
+            ScrollView {
+                modules.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
             }
-            .fixedSize(horizontal: false, vertical: true)
-            PanelModule {
-                if usage.shown.isEmpty { aiModule } else { aiUsageModule }
-            }
-            PanelModule { cleanupModule }
-            footer
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: viewport)
+            footer.onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { footerFrame = $0 }
         }
-        .padding(14)
+        .padding(PanelLayout.padding)
+        .coordinateSpace(.named(Self.space))
         .frame(width: 340)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { totalHeight = $0 }
+        .background(HostWindowReader { window = $0 })
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeScreenNotification)) { note in
+            if let window, note.object as? NSWindow === window { readScreen() }
+        }
+        .onChange(of: [contentHeight, footerFrame.maxY, totalHeight, visible]) {
+            panelFit?(contentHeight, viewport, footerFrame, totalHeight)
+            logWindow()
+        }
         // Popups float over the content, so the menu window keeps its size.
         .overlay {
             if popupShown { Rectangle().fill(.black.opacity(0.18)).transition(.opacity) }
@@ -93,13 +148,15 @@ struct MenuBarPanel: View {
                 RunPanel(run: run, wording: runWording, total: runTotal, done: closeRun, stop: stopRun, stopping: runner.isStopping,
                          width: nil, visibleSteps: 4)
             } else if let confirmingSimulators {
-                PanelConfirm(title: "시뮬레이터 \(confirmingSimulators.count)대를 끕니다", note: "기기와 데이터는 그대로이고 실행 중이던 앱만 닫힙니다. 끄기 직전에 다시 확인합니다.",
+                PanelConfirm(title: "시뮬레이터 \(confirmingSimulators.count)대를 끕니다", note: "실행 중이던 앱만 닫히고 기기와 데이터는 그대로입니다.",
+                             info: "끄기 직전에 시뮬레이터마다 아직 쓰지 않는지 다시 확인합니다.",
                              rows: confirmingSimulators.map { ($0.udid, $0.name, $0.memory.memoryText) },
                              total: "약 \(confirmingSimulators.reduce(UInt64(0)) { $0 + $1.memory }.memoryText)", action: "끄기", cancel: dismissPopup) {
                     switchOff(confirmingSimulators)
                 }
             } else if confirmingTrash {
-                PanelConfirm(title: "휴지통을 비웁니다", note: "Finder에 비우기를 요청합니다. 휴지통의 파일이 모두 지워지고 되돌릴 수 없습니다. 처음 한 번은 macOS가 Macbak의 Finder 제어를 허락할지 묻습니다.",
+                PanelConfirm(title: "휴지통을 비웁니다", note: "휴지통의 파일이 모두 지워지고 되돌릴 수 없습니다.",
+                             info: "Finder에 비우기를 요청합니다. 처음 한 번은 macOS가 Macbak의 Finder 제어를 허락할지 묻습니다.",
                              rows: [], total: "늘어난 공간은 비운 뒤 잽니다", action: "비우기", cancel: dismissPopup) {
                     emptyTrash()
                 }
@@ -112,6 +169,21 @@ struct MenuBarPanel: View {
     }
 
     // MARK: Modules
+
+    private var modules: some View {
+        VStack(alignment: .leading, spacing: PanelLayout.spacing) {
+            PanelModule { vitals }
+            HStack(alignment: .top, spacing: 10) {
+                if let memory = system.memory { PanelModule { memoryModule(memory) } }
+                if let disk = system.disk { PanelModule { diskModule(disk) } }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            PanelModule {
+                if usage.shown.isEmpty { aiModule } else { aiUsageModule }
+            }
+            PanelModule { cleanupModule }
+        }
+    }
 
     private var vitals: some View {
         let pressure = system.memory?.pressure
@@ -129,7 +201,8 @@ struct MenuBarPanel: View {
             ModuleTitle("메모리", symbol: "memorychip")
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 RollingText(text: memory.used.memoryText, value: Double(memory.used), size: 20)
-                Text("/ \(memory.physical.memoryText)").font(.callout).foregroundStyle(.secondary)
+                // One line even when a legacy scroll bar narrows the module.
+                Text("/ \(memory.physical.memoryText)").font(.callout).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
             }
             SegmentBar(segments: memory.segments, height: 6, revealOnAppear: false)
             Text("스왑 " + memory.swapText).font(.callout).foregroundStyle(.secondary)
@@ -341,10 +414,6 @@ struct MenuBarPanel: View {
                 Spacer(minLength: 8)
                 Text(status).font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
-            // The one warning kept on screen: this button deletes with no list to confirm.
-            Text("묻지 않고 바로 지웁니다.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
             Group {
                 if scanning {
                     ProgressView().controlSize(.small).frame(maxWidth: .infinity)
@@ -355,7 +424,8 @@ struct MenuBarPanel: View {
                     .glassAction()
                 } else {
                     Button { performCleanup(items) } label: {
-                        Text(items.isEmpty ? "지금 바로 지울 것 없음" : "지금 정리 · \(bytes.diskText)").frame(maxWidth: .infinity)
+                        // The label says it deletes at once: there is no list to confirm.
+                        Text(items.isEmpty ? "바로 지울 것 없음" : "바로 지우기 · \(bytes.diskText)").frame(maxWidth: .infinity)
                     }
                     .prominentAction()
                     .disabled(items.isEmpty || runner.isBusy || popupShown)
@@ -368,8 +438,8 @@ struct MenuBarPanel: View {
     /// The immediate clean-up's ⓘ: what it takes, in the ages picked in Settings.
     static func shallowInfo(_ ages: CleanupAges) -> String {
         """
-        지우는 것:
-        · \(ages.appCache)일 넘게 안 쓴 앱 캐시 중 규칙이 알아보는 것(앱·컨테이너·Chromium 앱)
+        다시 만들어지는 파일과 오래된 로그만 확인 없이 지웁니다.
+        · \(ages.appCache)일 넘게 안 쓴 앱 캐시 중 규칙이 알아보는 것(앱 · 컨테이너 · Chromium 앱)
         · \(ages.buildCache)일 넘게 안 쓴 Xcode 빌드 캐시
         · \(ages.deviceSupportShallow)일 넘게 안 쓴 기기 지원 파일
         · \(ages.logs)일 넘은 로그
@@ -446,6 +516,8 @@ struct MenuBarPanel: View {
 
     private var footer: some View {
         VStack(spacing: 10) {
+            // The same hairline as the sheets' footers; it also marks where the modules scroll under.
+            Divider()
             HStack(spacing: 6) {
                 Image(systemName: "clock.arrow.circlepath")
                     .foregroundStyle(.secondary)
@@ -501,10 +573,28 @@ struct MenuBarPanel: View {
             if run?.finished == true { run = nil }
             return
         }
+        readScreen()
         system.refreshAll()
         usage.viewAppeared()
         Task { await scanIfStale() }
         Task { await readSimulators() }
+    }
+
+    /// The visible height of the screen the panel opened on.
+    private func readScreen() {
+        guard fixedVisible == nil else { return }
+        visible = PanelLayout.visibleHeight(of: window?.screen)
+        logWindow()
+    }
+
+    /// With `MACBAK_PANEL_VISIBLE_HEIGHT` set: the window's height once it has followed the content, and what made it.
+    private func logWindow() {
+        guard PanelLayout.override != nil, fixedVisible == nil else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [window, contentHeight, viewport, footerFrame, visible] in
+            let line = "panel-window window=\(Int(window?.frame.height ?? -1)) content=\(Int(contentHeight)) viewport=\(Int(viewport))"
+                + " footer=\(Int(footerFrame.height)) visible=\(Int(visible)) screen=\(Int(window?.screen?.visibleFrame.height ?? -1))\n"
+            FileHandle.standardError.write(Data(line.utf8))
+        }
     }
 
     /// Samples AI processes first: a scan without them cannot tell which caches are unused and would mark none ready.
@@ -594,6 +684,7 @@ struct MenuBarPanel: View {
 private struct PanelConfirm: View {
     let title: String
     let note: String
+    let info: String
     let rows: [(id: String, name: String, amount: String)]
     let total: String
     let action: String
@@ -602,7 +693,10 @@ private struct PanelConfirm: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label(title, systemImage: "checkmark.shield").font(.headline)
+            HStack(spacing: 6) {
+                Label(title, systemImage: "checkmark.shield").font(.headline)
+                InfoButton(text: info)
+            }
             Text(note)
                 .font(.callout)
                 .foregroundStyle(.secondary)

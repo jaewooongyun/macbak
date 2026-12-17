@@ -144,6 +144,11 @@ enum SnapshotRunner {
         window.appearance = NSAppearance(named: look)
         window.contentView = host
         spin(2)  // let entrance animations settle
+        // A view sized from its own measurements (the panel's scrolling modules) settles after the first layout.
+        if size == .zero, host.fittingSize != host.frame.size {
+            window.setContentSize(host.fittingSize)
+            spin(0.5)
+        }
         defer { window.close() }
         guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return 1 }
         host.cacheDisplay(in: host.bounds, to: rep)

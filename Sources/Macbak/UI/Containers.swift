@@ -371,6 +371,29 @@ struct WindowShownReader: NSViewRepresentable {
     func updateNSView(_ view: WindowShownView, context: Context) {}
 }
 
+/// Hands over the window the view sits in, each time it joins one (nil when it leaves). For what SwiftUI does not say
+/// about its window: whether a sheet is attached, or which screen it is on.
+struct HostWindowReader: NSViewRepresentable {
+    let onChange: @MainActor (NSWindow?) -> Void
+
+    func makeNSView(context: Context) -> HostWindowView {
+        let view = HostWindowView()
+        view.onChange = onChange
+        return view
+    }
+
+    func updateNSView(_ view: HostWindowView, context: Context) {}
+}
+
+final class HostWindowView: NSView {
+    var onChange: @MainActor (NSWindow?) -> Void = { _ in }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        onChange(window)
+    }
+}
+
 final class WindowShownView: NSView {
     var onChange: (Bool) -> Void = { _ in }
     var countsCoveredAsHidden = false
