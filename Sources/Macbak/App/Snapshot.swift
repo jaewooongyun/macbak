@@ -165,16 +165,21 @@ enum SnapshotRunner {
         let fixtures = FileManager.default.temporaryDirectory.appendingPathComponent("macbak-snapshot-\(UUID().uuidString)")
         var failures = 0
 
-        final class Parts { var frames: [String: CGRect] = [:] }
+        // `foot` is the foot shape reported last: ViewThatFits can lay out the card once and then drop it for the dot,
+        // and that card's frame stays in `frames` (measured with the 0.11.1 notes at 420).
+        final class Parts { var frames: [String: CGRect] = [:]; var foot: String? }
         for (name, look) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             for (expected, height) in [("card", 800.0), ("card", 560), ("dot", 420)] where name == "light" || height == 560 {
                 let parts = Parts()
                 let view = ContentView(selection: .glance).environment(system).environment(loop).environment(ai).environment(usage)
                     .environment(AIStorage()).environment(cleanup).environment(CleanupRunner()).environment(AppNavigation()).environment(news)
-                    .environment(\.sidebarFit) { parts.frames[$0] = $1 }
+                    .environment(\.sidebarFit) { name, frame in
+                        parts.frames[name] = frame
+                        if ["card", "dot", "plain"].contains(name) { parts.foot = name }
+                    }
                 failures += render(view, size: NSSize(width: 760, height: height), look: look,
                                    to: outputDirectory.appendingPathComponent("sidebar-\(Int(height))-\(name).png"))
-                let kind = ["card", "dot"].first { parts.frames[$0] != nil } ?? "none"
+                let kind = parts.foot ?? "none"
                 let rows = parts.frames["rows"], foot = parts.frames[kind], column = parts.frames["column"]
                 let fits = rows.flatMap { rows in foot.flatMap { foot in column.map { foot.minY >= rows.maxY - 0.5 && foot.maxY <= $0.height + 0.5 } } } ?? false
                 let ok = fits && kind == expected
