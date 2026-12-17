@@ -409,6 +409,25 @@ private func wait(until done: () -> Bool) async throws {
         #expect(WindowRecorder.fileSize(url) == 500_010)
     }
 
+    @Test func cancellingTheCountdownTakesNothing() async {
+        let session = CaptureSession.fixture(draft: draft(in: temporaryFolder()))
+        session.goLater()
+        session.cancelCountdown()
+        #expect(session.countdown == nil)
+        try? await Task.sleep(for: .seconds(1.3))
+        #expect(session.countdown == nil && session.photos == 0)
+    }
+
+    @Test func aSavedNoticeGoesAfterItsTime() async {
+        let session = CaptureSession.fixture(draft: draft(in: temporaryFolder()), photos: 1)
+        session.show(.photo)
+        #expect(session.notice == .photo)
+        session.show(.recording(12))
+        #expect(session.notice == .recording(12))
+        try? await Task.sleep(for: .seconds(CaptureSession.noticeSeconds + 0.4))
+        #expect(session.notice == nil)
+    }
+
     /// Leaving the bar during the three-second countdown stops it: nothing is taken after the bar has gone.
     @Test func leavingStopsTheCountdown() async throws {
         let session = CaptureSession(window: nil, draft: draft(in: temporaryFolder()))

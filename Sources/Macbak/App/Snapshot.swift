@@ -206,12 +206,18 @@ enum SnapshotRunner {
                 failures += render(sheet, size: .zero, look: look, to: outputDirectory.appendingPathComponent("\(file)-\(name).png"))
             }
         }
-        // The capture bar: waiting with two pictures taken, asking for screen recording, and recording.
+        // The capture bar: waiting with two pictures taken, counting down, a picture just saved, a failure, asking for
+        // screen recording, recording, finishing, and a recording just saved.
         for (name, look) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             let draft = IssueDraft(root: fixtures.appendingPathComponent("bar"))
             for (file, session) in [("capture", CaptureSession.fixture(draft: draft, photos: 2)),
+                                    ("capture-countdown", .fixture(draft: draft, photos: 2, countdown: 2)),
+                                    ("capture-saved", .fixture(draft: draft, photos: 3, notice: .photo)),
+                                    ("capture-error", .fixture(draft: draft, photos: 2, message: "찍지 못했습니다")),
                                     ("capture-permission", .fixture(draft: draft, permission: .ask)),
-                                    ("capture-recording", .fixture(draft: draft, recording: (42, 3_400_000)))] {
+                                    ("capture-recording", .fixture(draft: draft, recording: (42, 3_400_000))),
+                                    ("capture-finishing", .fixture(draft: draft, recording: (42, 3_400_000), finishing: true)),
+                                    ("capture-recording-saved", .fixture(draft: draft, photos: 3, recordings: 1, notice: .recording(42)))] {
                 failures += render(CaptureBarView(session: session).padding(20), size: .zero, look: look,
                                    to: outputDirectory.appendingPathComponent("\(file)-\(name).png"))
             }
