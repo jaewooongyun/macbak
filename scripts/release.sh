@@ -3,8 +3,12 @@
 # makes the Sparkle appcast with the notes embedded, and scans everything that will go public. It ends by printing the
 # tag and GitHub release commands for a person to run.
 #
-#   MACBAK_RELEASE_SCANNER=<scanner> scripts/release.sh <notes.md> [--first-updater-release] [--binaries-checked]
+#   MACBAK_RELEASE_SCANNER=<scanner> scripts/release.sh [--first-updater-release] [--binaries-checked]
 #   scripts/release.sh --self-test
+#
+# The notes are always ReleaseNotes/v<version>.md, the file the app bundles and shows; the built app checks its format
+# first. The appcast gets a copy without the <!-- … --> screen-icon comments; the GitHub release gets the file as it is
+# (GitHub hides comments).
 #
 # The scanner lives outside this repository (its word list must not be published): it gets file paths as arguments and
 # exits 0 only when they are clean. --first-updater-release accepts a missing public feed (HTTP 404), which happens once,
@@ -72,6 +76,33 @@ is_binary() { ! python3 -I -c 'import sys; open(sys.argv[1], encoding="utf-8").r
 feed_url_ok() {
     [[ "$1" =~ ^https://github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)/releases/latest/download/appcast\.xml$ ]] \
         && [ "${BASH_REMATCH[2]}" != . ] && [ "${BASH_REMATCH[2]}" != .. ]
+}
+
+# The notes as Sparkle shows them: without <!-- … --> comments (even across lines) or the spaces they leave at line ends.
+strip_note_comments() { perl -0777 -pe 's/<!--.*?-->//gs; s/[ \t]+$//mg' "$1"; }
+
+# The first line a reader sees in the appcast: past the title, blank lines and comment-only lines.
+first_note_line() { strip_note_comments "$1" | grep -m1 -vE '^[[:space:]]*(#|$)' || true; }
+
+# This version's notes in the repository, or a failure when they are not written yet.
+pick_notes() {
+    local path="$1/ReleaseNotes/v$2.md"
+    [ -f "$path" ] || return 1
+    echo "$path"
+}
+
+# Only the two options; the notes are no longer an argument, so anything else is a mistake.
+parse_args() {
+    FIRST=""
+    BINARIES_CHECKED=""
+    local arg
+    for arg in "$@"; do
+        case "$arg" in
+            --first-updater-release) FIRST=first ;;
+            --binaries-checked) BINARIES_CHECKED=yes ;;
+            *) return 1 ;;
+        esac
+    done
 }
 
 check_signature() {
@@ -149,6 +180,24 @@ self_test() {
     [[ "$SIGN_REQUIREMENT" =~ certificate\ leaf\ =\ H\"[0-9a-f]{40}\"$ ]] \
         || { echo "FAIL: the signing requirement did not pick up RELEASE_CERT from build-app.sh"; fails=$((fails + 1)); }
 
+    printf '# 제목입니다\n<!-- 맨 위의 주석 -->\n요약 줄입니다.\n\n## 공간 지도 · 디스크 <!-- rectangle.split.2x2 -->\n한 줄 설명입니다.\n<!-- 여러\n줄 -->\n' > "$t/notes.md"
+    strip_note_comments "$t/notes.md" > "$t/stripped.md"
+    ! grep -q -e '<!--' -e '-->' "$t/stripped.md" || { echo "FAIL: a comment survived strip_note_comments"; fails=$((fails + 1)); }
+    grep -qx '## 공간 지도 · 디스크' "$t/stripped.md" || { echo "FAIL: a heading kept the space its comment left"; fails=$((fails + 1)); }
+    grep -qx '한 줄 설명입니다.' "$t/stripped.md" || { echo "FAIL: strip_note_comments dropped text"; fails=$((fails + 1)); }
+    [ "$(first_note_line "$t/notes.md")" = "요약 줄입니다." ] || { echo "FAIL: first_note_line did not skip the comment line"; fails=$((fails + 1)); }
+
+    mkdir -p "$t/repo/ReleaseNotes"
+    echo "# 제목" > "$t/repo/ReleaseNotes/v1.2.3.md"
+    [ "$(pick_notes "$t/repo" 1.2.3)" = "$t/repo/ReleaseNotes/v1.2.3.md" ] || { echo "FAIL: pick_notes did not find v1.2.3.md"; fails=$((fails + 1)); }
+    ! pick_notes "$t/repo" 1.2.4 >/dev/null || { echo "FAIL: pick_notes accepted a version without notes"; fails=$((fails + 1)); }
+
+    expect pass parse_args
+    expect pass parse_args --first-updater-release --binaries-checked
+    expect fail parse_args notes.md
+    expect fail parse_args --first-updater-release ReleaseNotes/v0.11.0.md
+    expect fail parse_args --unknown
+
     [ "$fails" -eq 0 ] || { echo "SELF-TEST FAILED ($fails)"; return 1; }
     echo "SELF-TEST OK"
 }
@@ -158,20 +207,8 @@ if [ "${1:-}" = --self-test ]; then
     exit
 fi
 
-USAGE="usage: MACBAK_RELEASE_SCANNER=<scanner> scripts/release.sh <notes.md> [--first-updater-release] [--binaries-checked]"
-NOTES=""
-FIRST=""
-BINARIES_CHECKED=""
-for arg in "$@"; do
-    case "$arg" in
-        --first-updater-release) FIRST=first ;;
-        --binaries-checked) BINARIES_CHECKED=yes ;;
-        -*) die "unknown option $arg; $USAGE" ;;
-        *) [ -z "$NOTES" ] || die "$USAGE"; NOTES="$arg" ;;
-    esac
-done
-[ -f "$NOTES" ] || die "$USAGE"
-NOTES="$(cd "$(dirname "$NOTES")" && pwd)/$(basename "$NOTES")"
+USAGE="usage: MACBAK_RELEASE_SCANNER=<scanner> scripts/release.sh [--first-updater-release] [--binaries-checked] (the notes are ReleaseNotes/v<version>.md)"
+parse_args "$@" || die "$USAGE"
 [ -n "${MACBAK_RELEASE_SCANNER:-}" ] && [ -x "$MACBAK_RELEASE_SCANNER" ] || die "set MACBAK_RELEASE_SCANNER to the outside scanner first"
 cd "$ROOT"
 [ -z "$(git status --porcelain)" ] || die "commit or stash local changes first; the release must match a commit"
@@ -187,6 +224,8 @@ FEED="$(pb SUFeedURL 2>/dev/null || true)"
 feed_url_ok "$FEED" || die "SUFeedURL is not a GitHub Releases latest-asset HTTPS address: $FEED"
 check_signature "$APP"
 DMG="$DIST/Macbak-$VERSION.dmg"
+NOTES="$(pick_notes "$ROOT" "$VERSION")" || die "write ReleaseNotes/v$VERSION.md first (see docs/development.md)"
+"$APP/Contents/MacOS/Macbak" --check-release-notes "$NOTES" || die "ReleaseNotes/v$VERSION.md does not follow the notes format"
 
 WORK="$(mktemp -d)"
 trap 'hdiutil detach "$WORK/mnt" >/dev/null 2>&1 || true; rm -rf "$WORK"' EXIT
@@ -199,11 +238,11 @@ feed_gate "$CURL" "$STATUS" "$WORK/public.xml" "$BUILD" "$FIRST"
 
 mkdir "$WORK/feed"
 cp "$DMG" "$WORK/feed/"
-cp "$NOTES" "$WORK/feed/Macbak-$VERSION.md"
+strip_note_comments "$NOTES" > "$WORK/feed/Macbak-$VERSION.md"
 "$BIN/generate_appcast" --account macbak --download-url-prefix "${FEED%/latest/download/*}/download/v$VERSION/" \
     --embed-release-notes --maximum-deltas 0 "$WORK/feed" >&2
 APPCAST="$WORK/feed/appcast.xml"
-FIRST_LINE="$(grep -m1 -vE '^[[:space:]]*(#|$)' "$NOTES" || true)"
+FIRST_LINE="$(first_note_line "$NOTES")"
 # -e: a Markdown bullet ("- Fixed …") would otherwise be read as an option.
 [ -n "$FIRST_LINE" ] && grep -qF -e "$FIRST_LINE" "$APPCAST" || die "the appcast does not carry the release notes"
 grep -q "<sparkle:version>$BUILD</sparkle:version>" "$APPCAST" || die "the appcast does not name build $BUILD"

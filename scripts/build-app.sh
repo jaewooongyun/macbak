@@ -56,6 +56,10 @@ PLIST
 pb() { /usr/libexec/PlistBuddy -c "$1" "$PLIST"; }
 pb "Add :CFBundleShortVersionString string $VERSION"
 pb "Add :CFBundleVersion string $BUILD"
+# The repository the app links to (release notes, issues) comes from the feed address, so it is written once.
+REPOSITORY="$(sed -E 's#^https://github.com/([^/]+/[^/]+)/.*#\1#' <<<"$FEED_URL")"
+pb "Add :MacbakRepository string $REPOSITORY"
+pb "Add :MacbakBuildDate string $(date +%Y-%m-%d)"
 
 # The icon, from the Icon Composer file. Assets.car holds the layered icon macOS 26 draws and flat images up to 1024 px
 # for macOS 14 and 15 (CFBundleIconName); AppIcon.icns, at most 256 px, is for whatever reads only CFBundleIconFile.
@@ -87,6 +91,10 @@ else
     echo "warning: no signing identity \"$SIGN_ID\", so this build is ad-hoc signed and does not check for updates." >&2
     SIGN_ID="-"
 fi
+
+# Every version's notes, so the app can show the ones skipped by an update as well as its own.
+mkdir -p "$RES/ReleaseNotes"
+cp ReleaseNotes/v*.md "$RES/ReleaseNotes/"
 
 # Debug symbols carry the build machine's source and object paths; the app does not need them.
 strip -S -x "$APP/Contents/MacOS/Macbak"

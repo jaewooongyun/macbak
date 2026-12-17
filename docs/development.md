@@ -107,9 +107,36 @@ AI 저장 공간을 처음 열면 폴더 검사가 약 20초 돌며 그동안 �
 
 1. 인증서: 코드 서명용 자체 서명 인증서 `Macbak Self Signing`을 로그인 키체인에 둡니다(키체인 접근 → 인증서 지원 → 인증서 생성 · 이메일과 조직은 비움). 신뢰 설정은 바꾸지 않습니다. 처음 서명할 때 키체인이 물으면 "항상 허용"을 고릅니다. `build-app.sh`는 맨 위 `RELEASE_CERT`(인증서 SHA-1 지문)와 같은 인증서로 서명할 때만 업데이트 정보를 넣습니다. 그 인증서가 없거나 이름만 같은 다른 인증서면 업데이트를 확인하지 않는 빌드가 됩니다.
 2. EdDSA 키: `swift build` 뒤 `.build/artifacts/sparkle/Sparkle/bin/generate_keys --account macbak`으로 만들고 출력된 공개 키를 `scripts/build-app.sh`의 `PUBLIC_ED_KEY`에 넣습니다. 백업은 암호를 건 디스크 이미지를 열고 그 안으로 바로 `generate_keys --account macbak -x <이미지 안 경로>`를 실행합니다. 내보낸 파일은 암호화되지 않은 키라 이미지 밖에 두지 않습니다. 복구는 `-f`로 가져옵니다.
-3. 버전: `scripts/build-app.sh` 맨 위 `VERSION`과 `BUILD`를 올립니다. Sparkle은 정수 `BUILD`로 새 버전을 가리므로 늘 앞 릴리스보다 커야 합니다.
-4. 릴리스 준비: 변경을 커밋한 뒤 `MACBAK_RELEASE_SCANNER=<검사기> bash scripts/release.sh <노트.md>`를 실행합니다. 검사기는 저장소 밖에 둔 프로그램으로 파일 경로를 인자로 받아 깨끗하면 0으로 끝납니다. 0.1.0 다음 첫 업데이터 릴리스는 공개 `appcast.xml`이 아직 없으므로 `--first-updater-release`를 붙입니다. 바뀐 파일에 스크린숏 같은 이진 파일이 있으면 스크립트가 목록을 보여 주고 멈춥니다. 하나씩 직접 본 뒤 `--binaries-checked`를 붙여 다시 실행합니다. 스크립트는 DMG를 만들어 서명과 빌드 번호를 확인하고 노트를 담은 `appcast.xml`을 만듭니다. 그다음 바뀐 소스, 커밋 기록, 노트, appcast, DMG 안의 앱을 검사해 `dist/release/v<버전>/`에 모읍니다.
+3. 버전: `scripts/build-app.sh` 맨 위 `VERSION`과 `BUILD`를 올립니다. Sparkle은 정수 `BUILD`로 새 버전을 가리므로 늘 앞 릴리스보다 커야 합니다. 같은 버전의 노트 `ReleaseNotes/v<버전>.md`를 아래 "릴리스 노트" 틀로 씁니다.
+4. 릴리스 준비: 변경을 커밋한 뒤 `MACBAK_RELEASE_SCANNER=<검사기> bash scripts/release.sh`를 실행합니다. 노트는 인자로 받지 않고 늘 `ReleaseNotes/v<버전>.md`를 씁니다. 파일이 없거나 빌드한 앱의 `--check-release-notes`가 틀을 거부하면 멈춥니다. 검사기는 저장소 밖에 둔 프로그램으로 파일 경로를 인자로 받아 깨끗하면 0으로 끝납니다. 0.1.0 다음 첫 업데이터 릴리스는 공개 `appcast.xml`이 아직 없으므로 `--first-updater-release`를 붙입니다. 바뀐 파일에 스크린숏 같은 이진 파일이 있으면 스크립트가 목록을 보여 주고 멈춥니다. 하나씩 직접 본 뒤 `--binaries-checked`를 붙여 다시 실행합니다. 스크립트는 DMG를 만들어 서명과 빌드 번호를 확인하고 노트를 담은 `appcast.xml`을 만듭니다. 그다음 바뀐 소스, 커밋 기록, 노트, appcast, DMG 안의 앱을 검사해 `dist/release/v<버전>/`에 모읍니다.
 5. 게시: 스크립트가 마지막에 출력한 태그와 `gh release` 명령을 사람이 차례로 실행합니다. 릴리스를 초안으로 만들어 자산을 모두 올린 뒤 공개하므로 `appcast.xml`이 없는 릴리스가 최신이 되지 않습니다.
+
+## 릴리스 노트
+
+버전마다 `ReleaseNotes/v<버전>.md` 하나를 씁니다. 같은 파일이 앱 번들(`Contents/Resources/ReleaseNotes/`, `build-app.sh`가 복사)과 appcast와 GitHub 릴리스 본문에 들어가므로 앱의 업데이트 소식은 공개한 노트와 같습니다.
+
+```markdown
+# 한 문장 제목
+요약 문단. 카드와 시트 머리에 보입니다.
+
+## 기능 이름 · 화면 이름 <!-- SF Symbol 이름 -->
+한 줄 설명.
+- 점은 3개까지
+> 흐린 줄은 1개까지
+
+## 고친 것
+- …
+
+## 그 밖에
+- …
+
+## 설치
+앱은 이 절을 읽지 않습니다.
+```
+
+- 화면 이름은 사이드바 이름(한눈에 · 디스크 · 메모리 · AI 활동 · AI 저장 공간 · 정기 정리)이나 `설정`입니다. 기능 절은 `고친 것` · `그 밖에` · `설치` 앞에 두고 예약 절은 이 순서로 씁니다.
+- `<!-- … -->` 주석은 화면의 아이콘 이름입니다. appcast 사본에서는 `release.sh`가 지우고 GitHub 본문은 GitHub이 숨깁니다.
+- 틀 검사: `swift build` 뒤 `DYLD_FRAMEWORK_PATH=$PWD/.build/debug .build/debug/Macbak --check-release-notes ReleaseNotes/v<버전>.md`. 어긋난 곳을 한 줄씩 출력하고 1로 끝납니다. 개발 실행에서 노트를 보려면 `MACBAK_RELEASE_NOTES_DIR=$PWD/ReleaseNotes`를 줍니다.
 
 ## 다음 단계
 

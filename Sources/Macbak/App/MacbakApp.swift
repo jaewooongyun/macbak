@@ -3,19 +3,36 @@ import SwiftUI
 @main
 enum Entry {
     /// `--snapshot <dir>` renders every screen to PNG in light and dark, then exits; `--scan-report` prints a read-only scan;
-    /// `--version` prints `<version> (<build>)` from the bundle, which also proves the linked frameworks load.
+    /// `--version` prints `<version> (<build>)` from the bundle, which also proves the linked frameworks load;
+    /// `--check-release-notes <file>` prints what breaks the release-note format and exits 1, or exits 0.
     @MainActor static func main() {
         let args = CommandLine.arguments
         if args.contains("--version") {
             print(AppUpdater.versionText(Bundle.main.infoDictionary))
+        } else if let flag = args.firstIndex(of: "--check-release-notes") {
+            exit(checkReleaseNotes(args.indices.contains(flag + 1) ? args[flag + 1] : nil))
         } else if let flag = args.firstIndex(of: "--snapshot") {
             let dir = args.indices.contains(flag + 1) ? args[flag + 1] : "snapshots"
             SnapshotRunner.run(outputDirectory: URL(fileURLWithPath: dir))
         } else if args.contains("--scan-report") {
             ScanReport.run()
         } else {
+            // Read before the updater starts in `MacbakApp`'s properties and sets it: true for anyone updating from 0.10 or
+            // earlier, who has no record of the notes they saw.
+            ReleaseNews.launchedBefore = UserDefaults.standard.bool(forKey: "SUHasLaunchedBefore")
             MacbakApp.main()
         }
+    }
+
+    private static func checkReleaseNotes(_ path: String?) -> Int32 {
+        guard let path, let text = try? String(contentsOfFile: path, encoding: .utf8) else {
+            print("노트 파일을 읽지 못했습니다: \(path ?? "(없음)")")
+            return 2
+        }
+        let problems = ReleaseNotes.problems(in: text)
+        problems.forEach { print($0) }
+        if problems.isEmpty { print("release notes ok") }
+        return problems.isEmpty ? 0 : 1
     }
 }
 
