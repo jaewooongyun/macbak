@@ -394,6 +394,21 @@ private func wait(until done: () -> Bool) async throws {
         #expect(session.permission == nil)
     }
 
+    @Test func recorderReadsTheFileSizeAsItGrows() throws {
+        let folder = temporaryFolder()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("growing.mp4")
+        FileManager.default.createFile(atPath: url.path, contents: Data(count: 10))
+        #expect(WindowRecorder.fileSize(url) == 10)
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(count: 500_000))
+        try handle.close()
+        // The same URL again: a cached read answered 10 here, so the bar showed 0.0 MB and the size limit never hit.
+        #expect(WindowRecorder.fileSize(url) == 500_010)
+    }
+
     /// Leaving the bar during the three-second countdown stops it: nothing is taken after the bar has gone.
     @Test func leavingStopsTheCountdown() async throws {
         let session = CaptureSession(window: nil, draft: draft(in: temporaryFolder()))

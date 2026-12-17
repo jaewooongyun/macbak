@@ -192,7 +192,7 @@ final class CaptureSession {
         isRecording = false
         isFinishing = false
         recorder = nil
-        if let url, (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) ?? 0 > 0 {
+        if let url, WindowRecorder.fileSize(url) > 0 {
             switch draft.adopt(url) {
             case nil: recordings += 1
             case .count: message = "첨부는 \(IssueDraft.maxAttachments)개까지입니다"
@@ -314,6 +314,13 @@ final class WindowRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         self.done = done
     }
 
+    /// The file's size as it is now. Not `URL.resourceValues`: a URL keeps the values it read first, so the same URL
+    /// asked again while the file grows answered its first size (measured: 0.0 MB for the whole recording, and the
+    /// size limit never stopped it).
+    static func fileSize(_ url: URL) -> Int64 {
+        ((try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? NSNumber)?.int64Value ?? 0
+    }
+
     /// Pixel size for the window: its own size, scaled down past `maxWidth`, in even numbers as H.264 needs.
     static func size(points: CGSize, scale: CGFloat) -> (width: Int, height: Int) {
         var width = points.width * scale, height = points.height * scale
@@ -401,7 +408,7 @@ final class WindowRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         }
         guard let startTime, time.isValid, (time - lastReport).seconds >= 1 else { return }
         lastReport = time
-        let bytes = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        let bytes = Self.fileSize(url)
         progress((time - startTime).seconds, bytes)
         if bytes >= Self.stopBytes { end() }
     }
