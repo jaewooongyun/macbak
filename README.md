@@ -25,6 +25,8 @@
 - 설정에서 켜면 Claude와 GPT의 AI 사용량(5시간·주간 한도를 쓴 비율)을 메뉴 막대, 패널, 한눈에, AI 활동에 보여 줍니다.
 - 메뉴 막대에서 상태를 보고 다시 생기는 캐시를 버튼 하나로 지웁니다. 정기 정리를 켜면 정해진 시각마다 이 캐시를 지웁니다.
 - 메뉴 막대 항목이 보이는 동안 Dock의 '종료'나 ⌘Q는 창만 닫고 Macbak은 메뉴 막대에서 계속 돕니다. 완전히 끝내려면 패널의 '종료'를 누릅니다.
+- 업데이트한 뒤 처음 열면 사이드바 아래 카드에 이번 버전에서 바뀐 것을 보여 줍니다. '자세히'를 누르면 기능마다 설명을 보고 그 화면으로 바로 갑니다. 건너뛴 버전에서 바뀐 것도 한 줄씩 함께 나옵니다.
+- 사이드바 아래 '문제 보고'에서 문제나 제안을 GitHub 이슈로 올립니다. Macbak 창을 사진이나 동영상으로 찍어 붙일 수 있습니다. 이 Mac의 GitHub CLI(gh) 계정으로 올리고, 로그인하지 않았으면 앱에서 일회용 코드로 로그인합니다. gh가 없으면 브라우저의 새 이슈 창에 글을 채웁니다.
 
 정리는 휴지통을 거치지 않아 되돌릴 수 없습니다. 그래서 지우기 전에 함께 사라지는 데이터를 보여 주고 쓰는 중이거나 확인할 수 없는 것은 지우지 않습니다. 정리하는 동안 다른 화면으로 가도 진행 패널과 '중단' 버튼은 그대로 남습니다. 검사한 지 10분이 지나 거절된 항목은 그 자리에서 다시 검사하고, 판정이 그대로일 때만 한 번 더 지웁니다.
 
@@ -39,7 +41,7 @@
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/menubar-dark.png">
-    <img src="docs/screenshots/menubar-light.png" alt="메뉴 막대 패널. 세 겹 활동 링과 CPU·GPU·메모리 숫자, 메모리, 디스크, Claude 5시간·주간과 GPT 한도 사용량 막대, 즉시 정리" width="270">
+    <img src="docs/screenshots/menubar-light.png" alt="메뉴 막대 패널. 세 겹 활동 링과 CPU·GPU·메모리 숫자, 메모리, 디스크, Claude 5시간·주간과 GPT 한도 사용량 막대, 즉시 정리의 바로 지우기 단추, 다음 정기 정리 시각과 Macbak 열기·설정·종료" width="270">
   </picture>
 </p>
 
@@ -64,6 +66,19 @@ AI 활동 화면은 도구별 CPU 사용량과 세션, 켠 계정의 사용량�
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ai-activity-dark.png">
     <img src="docs/screenshots/ai-activity-light.png" alt="AI 활동 화면. 제조사별 CPU 그래프와 5시간·주간 사용량을 담은 도구 카드" width="800">
+  </picture>
+</p>
+
+왼쪽은 업데이트 소식 시트로 0.11.0 노트를 보여 줍니다. 오른쪽은 문제 보고 창이고 계정과 첨부는 예시 데이터입니다.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/news-sheet-dark.png">
+    <img src="docs/screenshots/news-sheet-light.png" alt="업데이트 소식 시트. 왼쪽에 업데이트 소식, 문제 보고, 설정 두 칸, 고친 것, 그 밖에 목록과 오른쪽에 고른 항목의 설명과 설정에서 보기 단추" width="480">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/issue-sheet-dark.png">
+    <img src="docs/screenshots/issue-sheet-light.png" alt="문제 보고 창. 버그와 제안, 제목과 내용, 사진 한 장과 동영상 한 개 첨부, 앱·시스템 정보 붙이기, 올리기 단추" width="322">
   </picture>
 </p>
 
