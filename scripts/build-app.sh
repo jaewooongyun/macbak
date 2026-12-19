@@ -27,6 +27,23 @@ BIN_DIR="$(swift build -c release --arch arm64 --show-bin-path)"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks"
 cp "$BIN_DIR/Macbak" "$APP/Contents/MacOS/Macbak"
+# Library validation is off (see the signing step), so dyld loads the first Sparkle.framework it finds along the rpaths.
+# The linker adds the toolchain's folder under /Applications, which anyone in the admin group can create on a Mac without
+# Xcode there; keep only the bundle's own folder and SIP-protected /usr/lib/swift, and stop if any other remains.
+# Whole paths (they may hold spaces), read into a variable so an otool failure stops the build under `set -e`.
+rpaths() { otool -l "$1" | sed -n 's/^ *path \(.*\) (offset [0-9]*)$/\1/p'; }
+RPATHS="$(rpaths "$APP/Contents/MacOS/Macbak")"
+while IFS= read -r rpath; do
+    case "$rpath" in
+        "" | "@executable_path/../Frameworks" | /usr/lib/swift) ;;
+        *) install_name_tool -delete_rpath "$rpath" "$APP/Contents/MacOS/Macbak" ;;
+    esac
+done <<<"$RPATHS"
+RPATHS="$(rpaths "$APP/Contents/MacOS/Macbak")"
+if grep -vxF -e "@executable_path/../Frameworks" -e /usr/lib/swift <<<"$RPATHS" | grep -q .; then
+    echo "an rpath outside the bundle and /usr/lib/swift is left in Macbak" >&2
+    exit 1
+fi
 FW="$APP/Contents/Frameworks/Sparkle.framework"
 ditto "$BIN_DIR/Sparkle.framework" "$FW"
 # Only sandboxed apps need Sparkle's XPC services, and this app is not sandboxed.
@@ -99,7 +116,12 @@ cp ReleaseNotes/v*.md "$RES/ReleaseNotes/"
 # Debug symbols carry the build machine's source and object paths; the app does not need them.
 strip -S -x "$APP/Contents/MacOS/Macbak"
 # Inside out, so each seal covers code that is already signed; --deep would re-sign the nested code with defaults.
-for code in "$FW/Versions/B/Autoupdate" "$FW/Versions/B/Updater.app" "$FW" "$APP"; do
-    codesign --force --sign "$SIGN_ID" "$code"
+# Hardened runtime everywhere: macOS then ignores DYLD_* variables and refuses debuggers and injected code, so nothing
+# borrows the app's permissions (screen recording, Finder and browser control). The app's entitlements turn library
+# validation off, because a self-signed or ad-hoc signature has no team ID and dyld would refuse the bundled Sparkle
+# ("different Team IDs", measured 2026-12-18), and allow the Apple Events it sends through osascript.
+for code in "$FW/Versions/B/Autoupdate" "$FW/Versions/B/Updater.app" "$FW"; do
+    codesign --force --options runtime --sign "$SIGN_ID" "$code"
 done
+codesign --force --options runtime --entitlements "$ROOT/Resources/Macbak.entitlements" --sign "$SIGN_ID" "$APP"
 echo "Built: $APP"

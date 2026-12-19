@@ -113,6 +113,7 @@ AI 저장 공간을 처음 열면 폴더 검사가 약 20초 돌며 그동안 �
 
 ## 보안
 
+- 서명: 앱과 Sparkle 도우미 둘(Autoupdate · Updater.app)은 hardened runtime으로 서명합니다. 그래서 같은 사용자로 도는 다른 프로그램이 `DYLD_*` 환경 변수로 앱에 끼어들어 앱이 받은 권한(화면 기록 · Finder와 브라우저 제어)을 쓰지 못합니다. 앱의 entitlements(`Resources/Macbak.entitlements`)는 두 가지입니다. 라이브러리 검증 끄기는 자체 서명 인증서와 로컬 서명에 팀 ID가 없어서 필요합니다. 이것이 없으면 dyld가 함께 넣은 Sparkle.framework를 거부해 앱이 뜨지 않습니다. Apple Events 허용은 osascript로 Finder와 브라우저에 요청을 보내기 때문입니다. `release.sh`는 DMG를 만든 뒤 빌드한 앱과 DMG 안의 앱 둘 다에서 runtime 표시와 Apple Events 허용을 확인합니다.
 - git: 앱이 부르는 git은 모두 `Git.options`(훅 · fsmonitor 끔)와 `Git.environment`(앱 환경 중 도구 세트와 사용자 git 설정을 정하는 값(`DEVELOPER_DIR` · `HOME` · `XDG_CONFIG_HOME` · `GIT_CONFIG_*`)만 넘김 · 빈 `GIT_ALLOW_PROTOCOL`로 모든 전송 거부 · 앱의 `-c` 와 빈 전송 목록이 상속 설정보다 우선)를 씁니다. 패키지 checkout 확인은 진짜 `.git` 폴더가 있을 때만 그 폴더를 이름으로 지정해 엽니다. 경로 모양만 맞는 폴더(받은 압축 파일 등)의 설정이 프로그램을 실행하지 못하게 하려는 것입니다.
 - AI 사용량 프로그램: 제조사 팀 ID로 서명된 실행 파일만, 링크를 푼 그 실제 경로로 실행합니다(`docs/ai-tools.md`). 확인과 실행 사이에 같은 사용자 권한의 프로그램이 파일을 바꾸는 경합은 막지 못합니다.
 - gh(문제 보고): 서명을 확인하지 않습니다. Homebrew가 설치한 gh에는 팀 ID가 없어서 같은 규칙을 걸면 '올리기'가 늘 막힙니다. gh에 넘기는 환경에서 토큰 · 호스트 변수를 빼고 저장소 인자에 호스트를 붙이는 것은 그대로입니다.

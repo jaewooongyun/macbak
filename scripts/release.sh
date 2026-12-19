@@ -110,6 +110,36 @@ check_signature() {
         || { echo "release: $1 is not signed with the release certificate" >&2; return 1; }
 }
 
+# The app and Sparkle's two helpers run with the hardened runtime: without it, code running as the user could load
+# itself into the app through DYLD_* variables and use the app's permissions.
+has_runtime() { codesign -dv "$1" 2>&1 | grep -E '^CodeDirectory ' | grep -q 'runtime'; }
+# Every rpath of a binary, whole (paths may hold spaces), from `otool -l` output on stdin.
+rpath_lines() { sed -n 's/^ *path \(.*\) (offset [0-9]*)$/\1/p'; }
+# Succeeds when one of the rpaths on stdin is neither the bundle's own folder nor SIP-protected /usr/lib/swift.
+has_foreign_rpath() { rpath_lines | grep -vxF -e "@executable_path/../Frameworks" -e /usr/lib/swift | grep -q .; }
+# The Apple Events entitlement set to true, not only named.
+allows_apple_events() {
+    local json
+    json="$(codesign -d --entitlements - --xml "$1" 2>/dev/null | plutil -convert json -o - -)" || return 1
+    grep -qF '"com.apple.security.automation.apple-events":true' <<<"$json"
+}
+check_runtime() {
+    local code
+    for code in "$1" "$1/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate" \
+                "$1/Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app"; do
+        [ -e "$code" ] || { echo "release: $code is missing" >&2; return 1; }
+        has_runtime "$code" || { echo "release: $code is not signed with the hardened runtime" >&2; return 1; }
+    done
+    # Library validation is off, so an rpath outside the bundle and SIP would let a planted Sparkle.framework load first.
+    local load
+    load="$(otool -l "$1/Contents/MacOS/Macbak")" || { echo "release: otool could not read $1" >&2; return 1; }
+    if has_foreign_rpath <<<"$load"; then
+        echo "release: $1 searches for libraries outside its bundle and /usr/lib/swift" >&2; return 1
+    fi
+    # Without this the app cannot ask Finder or a browser anything; library validation's absence already stops it starting.
+    allows_apple_events "$1" || { echo "release: $1 lacks the Apple Events entitlement (true)" >&2; return 1; }
+}
+
 self_test() {
     local t fails=0
     t="$(mktemp -d)"
@@ -177,6 +207,30 @@ self_test() {
     cp /usr/bin/true "$t/probe"
     codesign --force --sign - "$t/probe" 2>/dev/null
     expect fail check_signature "$t/probe"
+    # Two samples that differ only in the runtime flag; check_runtime asks has_runtime of the app and both helpers.
+    cp /usr/bin/true "$t/with-runtime"
+    cp /usr/bin/true "$t/without-runtime"
+    codesign --force --options runtime --sign - "$t/with-runtime" 2>/dev/null
+    codesign --force --sign - "$t/without-runtime" 2>/dev/null
+    expect pass has_runtime "$t/with-runtime"
+    expect fail has_runtime "$t/without-runtime"
+    # rpaths read whole: a space inside a path, and a longer path that starts like an allowed one, are both foreign.
+    printf '      cmd LC_RPATH\n  cmdsize 32\n         path /usr/lib/swift (offset 12)\n      cmd LC_RPATH\n  cmdsize 48\n         path @executable_path/../Frameworks (offset 12)\n' > "$t/rpaths-ok.txt"
+    printf '         path /usr/lib/swift (offset 12)\n         path /usr/lib/swift extra (offset 12)\n' > "$t/rpaths-prefix.txt"
+    printf '         path /Users/a b/lib (offset 12)\n' > "$t/rpaths-space.txt"
+    expect fail has_foreign_rpath < "$t/rpaths-ok.txt"
+    expect pass has_foreign_rpath < "$t/rpaths-prefix.txt"
+    expect pass has_foreign_rpath < "$t/rpaths-space.txt"
+    [ "$(rpath_lines < "$t/rpaths-space.txt")" = "/Users/a b/lib" ] || { echo "FAIL: rpath_lines cut a path at its space"; fails=$((fails + 1)); }
+    # The Apple Events entitlement must be true: false and absent both fail.
+    for v in true false; do
+        printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>com.apple.security.automation.apple-events</key><%s/></dict></plist>\n' "$v" > "$t/ae-$v.plist"
+        cp /usr/bin/true "$t/ae-$v"
+        codesign --force --entitlements "$t/ae-$v.plist" --sign - "$t/ae-$v" 2>/dev/null || true
+    done
+    expect pass allows_apple_events "$t/ae-true"
+    expect fail allows_apple_events "$t/ae-false"
+    expect fail allows_apple_events "$t/without-runtime"
     [[ "$SIGN_REQUIREMENT" =~ certificate\ leaf\ =\ H\"[0-9a-f]{40}\"$ ]] \
         || { echo "FAIL: the signing requirement did not pick up RELEASE_CERT from build-app.sh"; fails=$((fails + 1)); }
 
@@ -223,6 +277,7 @@ FEED="$(pb SUFeedURL 2>/dev/null || true)"
 [ -n "$FEED" ] || die "this build has no update feed; it was not signed with the release certificate"
 feed_url_ok "$FEED" || die "SUFeedURL is not a GitHub Releases latest-asset HTTPS address: $FEED"
 check_signature "$APP"
+check_runtime "$APP"
 DMG="$DIST/Macbak-$VERSION.dmg"
 NOTES="$(pick_notes "$ROOT" "$VERSION")" || die "write ReleaseNotes/v$VERSION.md first (see docs/development.md)"
 "$APP/Contents/MacOS/Macbak" --check-release-notes "$NOTES" || die "ReleaseNotes/v$VERSION.md does not follow the notes format"
@@ -261,6 +316,7 @@ while IFS= read -r -d '' f; do SOURCES+=("$ROOT/$f"); done \
 git log --format='%an <%ae>%n%cn <%ce>%n%B' ${PREV:+"$PREV..HEAD"} > "$WORK/commits.txt"
 mkdir "$WORK/mnt"
 hdiutil attach -readonly -nobrowse -mountpoint "$WORK/mnt" "$DMG" >/dev/null
+check_runtime "$WORK/mnt/Macbak.app"
 cp "$WORK/mnt/Macbak.app/Contents/Info.plist" "$WORK/Info.plist"
 strings -a "$WORK/mnt/Macbak.app/Contents/MacOS/Macbak" > "$WORK/macbak-strings.txt"
 find "$WORK/mnt/Macbak.app" -type f -perm -u+x -exec strings -a {} + > "$WORK/bundle-strings.txt"
