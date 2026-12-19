@@ -190,10 +190,13 @@ import Testing
         func next() -> Set<String>? { lock.withLock { reads += 1; return answers.isEmpty ? [] : answers.removeFirst() } }
     }
 
+    /// The UUID simulator "A" or "B" goes by: the executor passes only a UUID to `simctl`.
+    static func udid(_ label: String) -> String { "0000000\(label)-0000-4000-8000-000000000000" }
+
     static func simulatorRun(_ names: Names, udids: [String] = ["A", "B"]) async throws -> CleanupExecutor.Report {
         let box = try Sandbox()
         defer { box.remove() }
-        let devices = udids.map { SimulatorList.Device(udid: $0, name: $0, runtime: "iOS 27.1", state: "Shutdown", dataPath: "/fake/\($0)/data",
+        let devices = udids.map { SimulatorList.Device(udid: udid($0), name: $0, runtime: "iOS 27.1", state: "Shutdown", dataPath: "/fake/\($0)/data",
                                                         dataBytes: 1, lastUsed: nil) }
         let executor = fixtureExecutor(roots: [], audit: box.root.appending(path: "audit.jsonl")) {
             $0.simulators = { devices }
@@ -201,7 +204,7 @@ import Testing
         }
         let rows = udids.map { udid in
             readyRow("simulator." + udid, [CleanupTarget(path: URL(fileURLWithPath: "/fake/\(udid)/data"), root: URL(fileURLWithPath: "/fake"),
-                                                         identity: nil, action: .deleteSimulator(udid: udid))], trusted: false)
+                                                         identity: nil, action: .deleteSimulator(udid: Self.udid(udid)))], trusted: false)
         }
         return await executor.run(rows) { _ in }
     }
@@ -209,8 +212,8 @@ import Testing
     @Test func eachDeleteKeepsWhatAppearedRightAfterIt() async throws {
         // Before the run, after A, after B (A's trace still there).
         let report = try await Self.simulatorRun(Names([["Deleting-old"], ["Deleting-old", "Deleting-A"], ["Deleting-old", "Deleting-A", "Deleting-B"]]))
-        #expect(report.pending == [.simulator(udid: "A", dataPath: "/fake/A/data", traces: ["Deleting-A"]),
-                                   .simulator(udid: "B", dataPath: "/fake/B/data", traces: ["Deleting-B"])])
+        #expect(report.pending == [.simulator(udid: Self.udid("A"), dataPath: "/fake/A/data", traces: ["Deleting-A"]),
+                                   .simulator(udid: Self.udid("B"), dataPath: "/fake/B/data", traces: ["Deleting-B"])])
     }
 
     @Test func aBaselineThatCouldNotBeReadLeavesEveryTraceUnknown() async throws {

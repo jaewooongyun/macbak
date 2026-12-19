@@ -13,23 +13,32 @@ struct CleanupAudit: Sendable {
         return CleanupAudit(url: folder.appending(path: "cleanup-log.jsonl"))
     }
 
+    /// - Throws: when the log is a link (dangling or not) or not a regular file: it is never written through, and a run
+    ///   that cannot record its start does not start.
     func append(_ record: [String: String]) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         var line = try JSONSerialization.data(withJSONObject: record, options: [.sortedKeys])
         line.append(0x0A)
-        if !FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
-            try line.write(to: url, options: .atomic)
-            return
-        }
-        let handle = try FileHandle(forWritingTo: url)
-        defer { try? handle.close() }
-        try handle.seekToEnd()
+        let descriptor = open(url.path(percentEncoded: false), O_RDWR | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw POSIXError(.EFTYPE) }
+        // A write cut off before its newline would glue this record to it: start a line of its own.
+        var last: UInt8 = 0x0A
+        if info.st_size > 0, pread(descriptor, &last, 1, off_t(info.st_size - 1)) != 1 { throw POSIXError(.EIO) }
+        if last != 0x0A { line.insert(0x0A, at: 0) }
         try handle.write(contentsOf: line)
-        try trimIfNeeded()
+        try trimIfNeeded(handle)
     }
 
-    private func trimIfNeeded() throws {
-        let lines = try String(contentsOf: url, encoding: .utf8).split(separator: "\n", omittingEmptySubsequences: true)
+    /// Reads through the handle `append` opened, so a log swapped for a link meanwhile is not read; the rewrite replaces
+    /// whatever is at `url` rather than writing through it.
+    private func trimIfNeeded(_ handle: FileHandle) throws {
+        try handle.seek(toOffset: 0)
+        // Lenient: `append` already put the new record on a line of its own, so a line a full disk cut off inside a
+        // character only reads with a replacement character; refusing it would lock every later clean-up out.
+        let lines = String(decoding: try handle.readToEnd() ?? Data(), as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: true)
         guard lines.count > trimAt else { return }
         try (lines.suffix(keep).joined(separator: "\n") + "\n").write(to: url, atomically: true, encoding: .utf8)
     }
@@ -316,6 +325,8 @@ actor CleanupExecutor {
                 }
                 if !others.isEmpty { return Self.lenderRefusal }
             case .deleteSimulator(let udid):
+                // Passed to `simctl` as is: only a real identifier, never an option or a word such as "all".
+                guard UUID(uuidString: udid) != nil else { return "시뮬레이터 식별자를 알아볼 수 없습니다" }
                 // A clone can keep its apps and data in this simulator's folder, and that cannot be read while both are
                 // shut down; only a person who saw the list deletes one.
                 if shallow { return "시뮬레이터는 목록을 보고 골라야 지웁니다" }

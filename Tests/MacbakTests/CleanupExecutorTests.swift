@@ -177,9 +177,9 @@ private func run(_ executor: CleanupExecutor, _ rows: [CleanupCandidate]) async 
     defer { h.box.remove() }
     let data = try h.box.folder("Devices/X/data")
     func device(_ state: String) -> SimulatorList.Device {
-        SimulatorList.Device(udid: "X", name: "iPhone", runtime: "iOS 26", state: state, dataPath: data.path, dataBytes: 1, lastUsed: nil)
+        SimulatorList.Device(udid: "9E3C2D4A-1B5F-4C6D-8E7F-0A1B2C3D4E5F", name: "iPhone", runtime: "iOS 26", state: state, dataPath: data.path, dataBytes: 1, lastUsed: nil)
     }
-    let target = CleanupTarget(path: data, root: h.root, identity: nil, action: .deleteSimulator(udid: "X"))
+    let target = CleanupTarget(path: data, root: h.root, identity: nil, action: .deleteSimulator(udid: "9E3C2D4A-1B5F-4C6D-8E7F-0A1B2C3D4E5F"))
     var evidence = Evidence(verified: true, inUse: false, regenerable: true)
     evidence.userData = true
     let simulator = row("sim", [target], evidence: evidence)
@@ -190,7 +190,56 @@ private func run(_ executor: CleanupExecutor, _ rows: [CleanupCandidate]) async 
 
     let shutdown = await run(h.executor(simulators: [device("Shutdown")]), [simulator])
     #expect(shutdown.items.first?.outcome == .deleted)
-    #expect(h.simulatorDeletes.withLock { $0 } == ["X"])
+    #expect(h.simulatorDeletes.withLock { $0 } == ["9E3C2D4A-1B5F-4C6D-8E7F-0A1B2C3D4E5F"])
+}
+
+/// `simctl` gets the identifier as an argument; anything but a UUID (an option, "all", "booted") is refused before it.
+@Test func simulatorDeleteNeedsAUUID() async throws {
+    let h = try Harness()
+    defer { h.box.remove() }
+    let data = try h.box.folder("Devices/all/data")
+    let device = SimulatorList.Device(udid: "all", name: "iPhone", runtime: "iOS 26", state: "Shutdown", dataPath: data.path, dataBytes: 1,
+                                      lastUsed: nil)
+    let target = CleanupTarget(path: data, root: h.root, identity: nil, action: .deleteSimulator(udid: "all"))
+    var evidence = Evidence(verified: true, inUse: false, regenerable: true)
+    evidence.userData = true
+    let report = await run(h.executor(simulators: [device]), [row("sim", [target], evidence: evidence)])
+    #expect(report.items.first?.outcome == .skipped("시뮬레이터 식별자를 알아볼 수 없습니다"))
+    #expect(h.simulatorDeletes.withLock { $0 }.isEmpty)
+}
+
+/// A clean-up log path that is a link to another file, and that file.
+private func linkedLog(_ h: Harness) throws -> (log: URL, elsewhere: URL) {
+    let elsewhere = try h.box.file("elsewhere.txt")
+    try h.box.folder("linked")
+    return (try h.box.link("linked/log.jsonl", to: elsewhere), elsewhere)
+}
+
+/// A log replaced by a link is never written through; the run then does not start, as without any log.
+@Test func executorDeletesNothingWhenTheLogIsALink() async throws {
+    let h = try Harness()
+    defer { h.box.remove() }
+    let a = try h.item("Caches/a")
+    let (link, elsewhere) = try linkedLog(h)
+
+    let report = await run(h.executor(audit: CleanupAudit(url: link)), [row("a", [a])])
+    #expect(report.refusal != nil)
+    #expect(report.items.isEmpty)
+    #expect(h.exists("Caches/a"))
+    #expect(try Data(contentsOf: elsewhere) == Data(repeating: 1, count: 16))
+}
+
+@Test func trashAsksNothingWhenTheLogIsALink() throws {
+    let h = try Harness()
+    defer { h.box.remove() }
+    let (link, elsewhere) = try linkedLog(h)
+    let asked = OSAllocatedUnfairLock(initialState: 0)
+    let emptier = TrashEmptier(askFinder: { asked.withLock { $0 += 1 }; return finderReply("ok") }, freeSpace: { 100 },
+                               audit: CleanupAudit(url: link), settle: .zero)
+
+    #expect(emptier.run() == .init(emptied: false, message: "정리 기록을 남길 수 없어 비우지 않았습니다"))
+    #expect(asked.withLock { $0 } == 0)
+    #expect(try Data(contentsOf: elsewhere) == Data(repeating: 1, count: 16))
 }
 
 private func guarded(_ id: String, _ target: CleanupTarget, _ guards: CleanupGuards) -> CleanupCandidate {
@@ -706,11 +755,11 @@ private final class RunnerBox {
     let h = try Harness()
     defer { h.box.remove() }
     let data = try h.box.file("Devices/quiet/data/Library/blob", modified: daysAgo(10)).deletingLastPathComponent().deletingLastPathComponent()
-    let device = SimulatorList.Device(udid: "quiet", name: "quiet", runtime: "iOS 27.0", state: "Shutdown", dataPath: data.path(percentEncoded: false),
+    let device = SimulatorList.Device(udid: "5C7D9E1F-2A3B-4C5D-9E6F-7A8B9C0D1E2F", name: "quiet", runtime: "iOS 27.0", state: "Shutdown", dataPath: data.path(percentEncoded: false),
                                       dataBytes: 2_000_000, lastUsed: daysAgo(10))
     var row = CleanupCandidate(id: "simulator.quiet", name: "quiet", detail: "", symbol: "ipad", bytes: 1,
                                evidence: Evidence(verified: true, inUse: false, regenerable: true),
-                               targets: [CleanupTarget(path: data, root: h.box.root, identity: nil, action: .deleteSimulator(udid: "quiet"))],
+                               targets: [CleanupTarget(path: data, root: h.box.root, identity: nil, action: .deleteSimulator(udid: "5C7D9E1F-2A3B-4C5D-9E6F-7A8B9C0D1E2F"))],
                                lastUsed: daysAgo(10), scannedAt: .now)
     row.trusted = true
     let rows = [row]

@@ -85,4 +85,71 @@ import Testing
         // Read as pathspec magic, ":build" would be "build" and come back ignored.
         #expect(Git.isIgnored(colon, project: project) == false)
     }
+
+    // MARK: Clean-up log
+
+    @Test func auditRefusesALinkedLog() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        let elsewhere = try box.file("elsewhere.txt")
+        try box.folder("log")
+        let audit = CleanupAudit(url: try box.link("log/cleanup-log.jsonl", to: elsewhere))
+        #expect(throws: (any Error).self) { try audit.append(["event": "start"]) }
+        #expect(try Data(contentsOf: elsewhere) == Data(repeating: 1, count: 16))
+    }
+
+    @Test func auditRefusesADanglingLink() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        let missing = box.root.appending(path: "would-be-created.txt")
+        try box.folder("log")
+        let audit = CleanupAudit(url: try box.link("log/cleanup-log.jsonl", to: missing))
+        #expect(throws: (any Error).self) { try audit.append(["event": "start"]) }
+        #expect(!FileManager.default.fileExists(atPath: missing.path))
+    }
+
+    @Test func auditRefusesANonRegularLog() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        let log = box.root.appending(path: "cleanup-log.jsonl")
+        try #require(mkfifo(log.path, 0o600) == 0)
+        #expect(throws: (any Error).self) { try CleanupAudit(url: log).append(["event": "start"]) }
+    }
+
+    /// A write cut off inside a character (a full disk) leaves broken UTF-8: the next record still goes on a line of its
+    /// own and parses, and later runs are not locked out.
+    @Test func auditRecoversFromABrokenTail() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        let url = box.root.appending(path: "cleanup-log.jsonl")
+        try Data([0x7B, 0x22, 0xEC, 0x95]).write(to: url)
+        let audit = CleanupAudit(url: url, keep: 2, trimAt: 3)
+        for event in ["start", "end", "start", "end"] { try audit.append(["event": event]) }
+        let last = try #require(String(decoding: try Data(contentsOf: url), as: UTF8.self).split(separator: "\n").last)
+        #expect(String(last) == #"{"event":"end"}"#)
+    }
+
+    /// A log that ends without a newline (a write cut off between characters) gets one first, so the start record is a
+    /// line of its own that parses.
+    @Test func auditStartsALineOfItsOwn() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        let url = box.root.appending(path: "cleanup-log.jsonl")
+        try Data(#"{"event":"item","na"#.utf8).write(to: url)
+        try CleanupAudit(url: url).append(["event": "start"])
+        let last = try #require(try String(contentsOf: url, encoding: .utf8).split(separator: "\n").last)
+        #expect(String(last) == #"{"event":"start"}"#)
+    }
+
+    @Test func auditTrimsPastTheLimit() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        let url = box.root.appending(path: "log/cleanup-log.jsonl")
+        let audit = CleanupAudit(url: url, keep: 2, trimAt: 3)
+        for index in 1...4 { try audit.append(["n": "\(index)"]) }
+        let lines = try String(contentsOf: url, encoding: .utf8).split(separator: "\n")
+        #expect(lines == [#"{"n":"3"}"#, #"{"n":"4"}"#])
+        var info = stat()
+        #expect(lstat(url.path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG)
+    }
 }

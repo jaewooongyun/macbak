@@ -68,13 +68,13 @@ import Testing
     /// Simulator A, deleted by `simulatorRunner`'s executor and then waited for in the background.
     private static func simulator() -> CleanupCandidate {
         readyRow("simulator.A", [CleanupTarget(path: URL(fileURLWithPath: "/fake/A/data"), root: URL(fileURLWithPath: "/fake"), identity: nil,
-                                               action: .deleteSimulator(udid: "A"))], trusted: false)
+                                               action: .deleteSimulator(udid: BackgroundDeletionTests.udid("A")))], trusted: false)
     }
 
     /// A runner whose executor deletes simulator A, leaving its delete to go on in the background, and whose wait for it
     /// checks once a minute: only cancelling ends it in a test.
     private static func simulatorRunner(_ box: Sandbox, root: URL, latest: @escaping @MainActor (String) -> CleanupCandidate?) -> CleanupRunner {
-        let device = SimulatorList.Device(udid: "A", name: "A", runtime: "iOS 27.1", state: "Shutdown", dataPath: "/fake/A/data",
+        let device = SimulatorList.Device(udid: BackgroundDeletionTests.udid("A"), name: "A", runtime: "iOS 27.1", state: "Shutdown", dataPath: "/fake/A/data",
                                           dataBytes: 1, lastUsed: nil)
         let names = BackgroundDeletionTests.Names([["Deleting-old"], ["Deleting-old", "Deleting-A"]])
         let executor = fixtureExecutor(roots: [root], audit: box.root.appending(path: "simulators-\(UUID().uuidString).jsonl")) {
@@ -258,7 +258,7 @@ import Testing
         await second.start([held], shown: [held], origin: .disk, animated: false) { _ in
             again.refreshed += 1
             try? FileManager.default.removeItem(at: box.root.appending(path: "second"))
-            try? box.file("second")
+            _ = try? box.file("second")
         }?.value
         let refusal = try #require(second.screenRun?.report?.items.first?.outcome.reason)
         #expect(refusal.hasPrefix("정리 기록을 남길 수 없어") && box.exists("Caches/h/blob.bin") && second.screenRun?.panel?.problems["h"] == refusal)
