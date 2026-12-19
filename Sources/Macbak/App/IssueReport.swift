@@ -166,11 +166,16 @@ final class IssueDraft {
         }
     }
 
-    /// Removes draft folders under `root` not touched for a day, except `keeping` (the draft open now). Only folders
-    /// the app made are there, so no person's file is ever removed.
+    /// Removes draft folders under `root` not touched for a day, except `keeping` (the draft open now). Only what the app
+    /// makes there goes: a real folder named by a UUID, under a root that is a real folder of this user's. A root that is a
+    /// link or someone else's is left alone, so nothing it points to is listed or removed.
     nonisolated static func removeExpired(in root: URL, keeping: URL, now: Date = .now) {
+        var info = stat()
+        guard lstat(root.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid() else { return }
         let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
         for folder in folders where folder.standardizedFileURL.path != keeping.standardizedFileURL.path {
+            guard UUID(uuidString: folder.lastPathComponent) != nil, lstat(folder.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR
+            else { continue }
             let marker = folder.appendingPathComponent(".touched")
             let touched = (try? FileManager.default.attributesOfItem(atPath: marker.path)[.modificationDate] as? Date)
                 ?? (try? folder.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast

@@ -522,8 +522,8 @@ private func wait(until done: () -> Bool) async throws {
             try FileManager.default.setAttributes([.modificationDate: touched], ofItemAtPath: marker.path)
             return url
         }
-        let expired = try folder("expired", touched: twoDaysAgo)
-        let active = try folder("active", touched: twoDaysAgo)
+        let expired = try folder(UUID().uuidString, touched: twoDaysAgo)
+        let active = try folder(UUID().uuidString, touched: twoDaysAgo)
         let handed = IssueDraft(root: root)
         try FileManager.default.createDirectory(at: handed.folder, withIntermediateDirectories: true)
         try FileManager.default.setAttributes([.modificationDate: twoDaysAgo], ofItemAtPath: handed.folder.path)
@@ -535,5 +535,54 @@ private func wait(until done: () -> Bool) async throws {
         #expect(FileManager.default.fileExists(atPath: handed.folder.path))
         // Another app's folder (the verify copy's) sits beside this root, never under it.
         #expect(FileManager.default.fileExists(atPath: root.path))
+    }
+
+    /// An old draft-shaped folder: a UUID name, its `.touched` marker two days old.
+    private func oldDraft(in parent: URL, named name: String = UUID().uuidString) throws -> URL {
+        let url = parent.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        let marker = url.appendingPathComponent(".touched")
+        FileManager.default.createFile(atPath: marker.path, contents: nil)
+        try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-2 * 86_400)], ofItemAtPath: marker.path)
+        return url
+    }
+
+    @Test func retentionIgnoresALinkedRoot() throws {
+        let base = temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let elsewhere = base.appendingPathComponent("elsewhere")
+        let theirs = try oldDraft(in: elsewhere)
+        let root = base.appendingPathComponent("root")
+        try FileManager.default.createSymbolicLink(at: root, withDestinationURL: elsewhere)
+
+        IssueDraft.removeExpired(in: root, keeping: root.appendingPathComponent(UUID().uuidString))
+        #expect(FileManager.default.fileExists(atPath: theirs.path))
+    }
+
+    @Test func retentionRemovesOnlyUUIDFolders() throws {
+        let root = temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let draft = try oldDraft(in: root)
+        let named = try oldDraft(in: root, named: "notes")
+        let file = root.appendingPathComponent(UUID().uuidString)
+        FileManager.default.createFile(atPath: file.path, contents: Data("x".utf8))
+        try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-2 * 86_400)], ofItemAtPath: file.path)
+        let target = try oldDraft(in: temporaryFolder())
+        defer { try? FileManager.default.removeItem(at: target.deletingLastPathComponent()) }
+        let link = root.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+
+        IssueDraft.removeExpired(in: root, keeping: root.appendingPathComponent(UUID().uuidString))
+        #expect(!FileManager.default.fileExists(atPath: draft.path))
+        #expect(FileManager.default.fileExists(atPath: named.path))
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        #expect((try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)) != nil)
+        #expect(FileManager.default.fileExists(atPath: target.appendingPathComponent(".touched").path))
+    }
+
+    @Test func retentionWithoutRootDoesNothing() {
+        let root = temporaryFolder()
+        IssueDraft.removeExpired(in: root, keeping: root.appendingPathComponent(UUID().uuidString))
+        #expect(!FileManager.default.fileExists(atPath: root.path))
     }
 }
