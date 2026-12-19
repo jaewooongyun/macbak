@@ -69,15 +69,18 @@ private func json(_ text: String) -> [String: Any] {
 // MARK: - Programs
 
 /// A throwaway executable script; the app's PATH (/usr/bin:/bin) is all it gets, as the real ones do.
-private func script(_ body: String) throws -> String {
+func usageScript(_ body: String) throws -> String {
     let path = FileManager.default.temporaryDirectory.appending(path: "usage-\(UUID().uuidString).sh").path
     try ("#!/bin/sh\n" + body).write(toFile: path, atomically: true, encoding: .utf8)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
     return path
 }
 
+/// Stands in for the signature check, which the throwaway scripts here cannot pass.
+private func anyProgram(_ path: String, _ team: String) -> Bool { true }
+
 /// Answers the initialize request first, then the usage request, the way Claude Code does.
-private let claudeLike = #"""
+let claudeLike = #"""
     while read line; do
       case "$line" in
         *'"initialize"'*) echo '{"type":"control_response","response":{"request_id":"init","subtype":"success","response":{}}}' ;;
@@ -87,24 +90,25 @@ private let claudeLike = #"""
     """#
 
 @Test func usageAsksTheProgramAndMatchesItsAnswer() throws {
-    let path = try script(claudeLike)
+    let path = try usageScript(claudeLike)
     defer { try? FileManager.default.removeItem(atPath: path) }
-    let source = UsageSource(account: "T", dialect: .sdkControl, executables: [path])
-    #expect(UsageReader.read(source) == .windows([UsageWindow(minutes: 300, used: 42, resetsAt: Date(timeIntervalSince1970: 1_796_722_199))]))
+    let source = UsageSource(account: "T", dialect: .sdkControl, executables: [path], team: "TEAM")
+    #expect(UsageReader.read(source, verify: anyProgram) == .windows([UsageWindow(minutes: 300, used: 42, resetsAt: Date(timeIntervalSince1970: 1_796_722_199))]))
 }
 
 @Test func usageFallsBackPastAProgramThatCannotRun() throws {
     // Like the npm `codex` script with no node on the app's PATH: it ends at once without answering.
-    let broken = try script("exit 127\n")
-    let working = try script(claudeLike)
+    let broken = try usageScript("exit 127\n")
+    let working = try usageScript(claudeLike)
     defer { [broken, working].forEach { try? FileManager.default.removeItem(atPath: $0) } }
-    let source = UsageSource(account: "T", dialect: .sdkControl, executables: ["/nonexistent/claude", broken, working])
-    guard case .windows = UsageReader.read(source) else { Issue.record("did not fall back"); return }
-    #expect(UsageReader.read(UsageSource(account: "T", dialect: .sdkControl, executables: ["/nonexistent/claude"])) == .missing)
+    let source = UsageSource(account: "T", dialect: .sdkControl, executables: ["/nonexistent/claude", broken, working], team: "TEAM")
+    guard case .windows = UsageReader.read(source, verify: anyProgram) else { Issue.record("did not fall back"); return }
+    #expect(UsageReader.read(UsageSource(account: "T", dialect: .sdkControl, executables: ["/nonexistent/claude"], team: "TEAM"),
+                             verify: anyProgram) == .missing)
 }
 
 @Test func usageEndsAProgramThatNeverAnswers() throws {
-    let hung = try script("exec /bin/sleep 30\n")
+    let hung = try usageScript("exec /bin/sleep 30\n")
     defer { try? FileManager.default.removeItem(atPath: hung) }
     let started = Date.now
     let result = UsageReader.exchange(hung, .appServer, home: NSHomeDirectory(), timeout: .milliseconds(500))

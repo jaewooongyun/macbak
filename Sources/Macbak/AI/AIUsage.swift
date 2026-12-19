@@ -4,6 +4,7 @@ import Darwin
 import Foundation
 import Observation
 import os
+import Security
 
 /// One limit window of an account, as the share used.
 struct UsageWindow: Equatable, Sendable {
@@ -31,25 +32,44 @@ enum UsageReading: Equatable, Sendable {
     case unavailable
     /// None of the source's programs is installed.
     case missing
-    /// No answer in time, or one of a shape this version does not know.
+    /// No answer in time, one of a shape this version does not know, or no installed program signed by the vendor.
     case unreadable
 }
 
 // MARK: - Reading
+
+/// Whether a program is code signed by an Apple Developer team, checked in full: every architecture, strictly.
+/// - Note: About 0.2 s of CPU for a 200 MB program (measured 2026-12-18), once per read on the reading thread.
+enum CodeSignature {
+    static func isSigned(_ path: String, team: String) -> Bool {
+        var code: SecStaticCode?
+        var requirement: SecRequirement?
+        guard SecStaticCodeCreateWithPath(URL(fileURLWithPath: path) as CFURL, [], &code) == errSecSuccess, let code,
+              SecRequirementCreateWithString("anchor apple generic and certificate leaf[subject.OU] = \"\(team)\"" as CFString, [],
+                                             &requirement) == errSecSuccess
+        else { return false }
+        let flags = SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSCheckAllArchitectures)
+        return SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess
+    }
+}
 
 /// Asks a tool's own program for the account's limits, the way its terminal does. The program signs in by itself;
 /// Macbak never reads its tokens, keychain items or conversation logs.
 /// - Important: Both requests are experimental in their programs. Only known keys are read; any other shape is
 ///   `.unreadable`, never a guessed number.
 enum UsageReader {
-    static func read(_ source: UsageSource, home: String = NSHomeDirectory()) -> UsageReading {
+    /// - Parameter verify: whether a program, by its real path, is signed by the team; only a program it accepts runs,
+    ///   and by that same real path, so a link changed after the check is not followed.
+    static func read(_ source: UsageSource, home: String = NSHomeDirectory(),
+                     verify: (_ path: String, _ team: String) -> Bool = CodeSignature.isSigned) -> UsageReading {
         let paths = installed(source, home: home)
         guard !paths.isEmpty else { return .missing }
         for path in paths {
-            let (answer, timedOut) = exchange(path, source.dialect, home: home)
+            guard let real = PathGuard.realPath(URL(fileURLWithPath: path)), verify(real, source.team) else { continue }
+            let (answer, timedOut) = exchange(real, source.dialect, home: home)
             if let answer { return source.dialect.parse(answer) }
-            // One that ended without answering, such as a script needing node, which the app's PATH lacks, leaves it to
-            // the next; one that hung would most likely hang again, so the read ends there.
+            // One that ended without answering leaves it to the next; one that hung would most likely hang again, so the
+            // read ends there.
             if timedOut { break }
         }
         return .unreadable
@@ -137,7 +157,8 @@ extension UsageSource.Dialect {
         // No prompt is sent and nothing is saved: settings, MCP servers and session files stay out.
         case .sdkControl: ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                            "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence"]
-        case .appServer: ["app-server"]
+        // Hooks off: the read is a single question, and no hook a configuration names should run for it.
+        case .appServer: ["app-server", "-c", "features.hooks=false"]
         }
     }
 

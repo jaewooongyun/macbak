@@ -152,4 +152,106 @@ import Testing
         var info = stat()
         #expect(lstat(url.path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG)
     }
+
+    // MARK: AI usage programs
+
+    @Test func usageSkipsAnUnverifiedProgram() throws {
+        let refused = try usageScript(claudeLike)
+        let accepted = try usageScript(claudeLike)
+        defer { [refused, accepted].forEach { try? FileManager.default.removeItem(atPath: $0) } }
+        let realAccepted = try #require(PathGuard.realPath(URL(fileURLWithPath: accepted)))
+        let asked = OSAllocatedUnfairLock(initialState: [String]())
+        let source = UsageSource(account: "T", dialect: .sdkControl, executables: [refused, accepted], team: "TEAM")
+        let reading = UsageReader.read(source) { path, team in
+            asked.withLock { $0.append(path) }
+            return path == realAccepted && team == "TEAM"
+        }
+        guard case .windows = reading else { Issue.record("the accepted program was not read"); return }
+        #expect(asked.withLock { $0 }.count == 2)
+    }
+
+    @Test func usageRunsTheVerifiedRealPath() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "usage-link-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let marker = folder.appending(path: "ran-as").path
+        let program = try usageScript("echo \"$0\" > '\(marker)'\n" + claudeLike)
+        defer { try? FileManager.default.removeItem(atPath: program) }
+        let link = folder.appending(path: "claude")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: URL(fileURLWithPath: program))
+        let real = try #require(PathGuard.realPath(URL(fileURLWithPath: program)))
+        let checked = OSAllocatedUnfairLock(initialState: [String]())
+        let source = UsageSource(account: "T", dialect: .sdkControl, executables: [link.path], team: "TEAM")
+
+        guard case .windows = UsageReader.read(source, verify: { path, _ in checked.withLock { $0.append(path) }; return true })
+        else { Issue.record("not read"); return }
+        #expect(checked.withLock { $0 } == [real])
+        // Ran as the checked file itself, not through the link (Foundation may drop the "/private" of "/private/var", a
+        // system link nobody but root can change, so the two are compared by their real paths).
+        let ranAs = try #require(try? String(contentsOfFile: marker, encoding: .utf8)).trimmingCharacters(in: .newlines)
+        #expect(!ranAs.hasPrefix(folder.path) && !ranAs.hasPrefix(PathGuard.realPath(folder) ?? folder.path))
+        #expect(PathGuard.realPath(URL(fileURLWithPath: ranAs)) == real)
+    }
+
+    @Test func usageWithNoVerifiedProgramIsUnreadable() throws {
+        let program = try usageScript(claudeLike)
+        defer { try? FileManager.default.removeItem(atPath: program) }
+        let source = UsageSource(account: "T", dialect: .sdkControl, executables: [program], team: "TEAM")
+        #expect(UsageReader.read(source) { _, _ in false } == .unreadable)
+        // The real check refuses a script: it carries no signature.
+        #expect(UsageReader.read(source) == .unreadable)
+    }
+
+    @Test func realVerifierRefusesAWrongTeam() throws {
+        // Apple's own programs are signed, but by no developer team.
+        #expect(!CodeSignature.isSigned("/bin/ls", team: "Q6L2SF6YDW"))
+        let program = try usageScript("exit 0\n")
+        defer { try? FileManager.default.removeItem(atPath: program) }
+        #expect(!CodeSignature.isSigned(program, team: "Q6L2SF6YDW"))
+    }
+
+    /// Claude Code's own program on this Mac: `/opt/homebrew/bin/claude`, when its signature names Anthropic's team (read
+    /// without validating). A wrapper script or a local rebuild leaves the positive sample off rather than failing it.
+    static let installedClaude: String? = {
+        guard let real = PathGuard.realPath(URL(fileURLWithPath: "/opt/homebrew/bin/claude")) else { return nil }
+        var code: SecStaticCode?
+        var info: CFDictionary?
+        guard SecStaticCodeCreateWithPath(URL(fileURLWithPath: real) as CFURL, [], &code) == errSecSuccess, let code,
+              SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              (info as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String == "Q6L2SF6YDW" else { return nil }
+        return real
+    }()
+
+    /// The positive sample: a vendor program on this Mac passes with its own team and fails with another's.
+    @Test(.enabled(if: SecurityHardeningTests.installedClaude != nil))
+    func realVerifierAcceptsTheVendorTeam() throws {
+        let claude = try #require(Self.installedClaude)
+        #expect(CodeSignature.isSigned(claude, team: "Q6L2SF6YDW"))
+        #expect(!CodeSignature.isSigned(claude, team: "2DC432GLL2"))
+    }
+
+    /// The same for the GPT CLI's own program, so a mistyped team ID in the catalog cannot pass unnoticed on a Mac that has it.
+    @Test(.enabled(if: SecurityHardeningTests.installedCodex != nil))
+    func realVerifierAcceptsTheGPTCLI() throws {
+        let codex = try #require(Self.installedCodex)
+        #expect(CodeSignature.isSigned(codex, team: try #require(AITool.codex.usage?.team)))
+    }
+
+    /// The first catalog candidate for the GPT CLI whose signature names OpenAI's team (read without validating).
+    static let installedCodex: String? = AITool.codex.usage?.executables.lazy.compactMap { path -> String? in
+        var code: SecStaticCode?
+        var info: CFDictionary?
+        guard FileManager.default.isExecutableFile(atPath: path), let real = PathGuard.realPath(URL(fileURLWithPath: path)),
+              SecStaticCodeCreateWithPath(URL(fileURLWithPath: real) as CFURL, [], &code) == errSecSuccess, let code,
+              SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              (info as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String == "2DC432GLL2" else { return nil }
+        return real
+    }.first
+
+    @Test func codexRunsWithHooksOff() {
+        #expect(UsageSource.Dialect.appServer.arguments == ["app-server", "-c", "features.hooks=false"])
+        #expect(AITool.codex.usage?.team == "2DC432GLL2")
+        #expect(AITool.claudeCode.usage?.team == "Q6L2SF6YDW")
+        #expect(AITool.codex.usage?.executables.allSatisfy { !$0.hasSuffix("/bin/codex") || !$0.contains(".app/") } == true)
+    }
 }

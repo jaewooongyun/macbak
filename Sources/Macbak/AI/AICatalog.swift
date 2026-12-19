@@ -92,9 +92,11 @@ struct UsageSource: Sendable {
     /// The account's name on screen.
     let account: String
     let dialect: Dialect
-    /// Programs tried in order, absolute or under `~/`. A node script among them ends at once, as the app's PATH has no
-    /// node, and the next is tried.
+    /// Programs tried in order, absolute or under `~/`. Only one code signed by `team` runs: a script, or a program signed
+    /// by anyone else, is passed over for the next (`UsageReader.read`).
     let executables: [String]
+    /// The vendor's Apple Developer team ID, as its Developer ID signature carries it.
+    let team: String
 }
 
 /// Background jobs, one folder each, with a JSON state file of which only `field` is read.
@@ -174,7 +176,7 @@ extension AITool {
         sessions: SessionLog(root: ".claude/projects", fileExtension: "jsonl", layout: .perProject()),
         jobs: JobStore(root: ".claude/jobs", sessions: ".claude/sessions"),
         usage: UsageSource(account: "Claude", dialect: .sdkControl,
-                           executables: ["~/.local/bin/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]),
+                           executables: ["~/.local/bin/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"], team: "Q6L2SF6YDW"),
         footprint: [.home(".claude"), .home("Library/Caches/claude-cli-nodejs")],
         cleanable: [
             StorageArea(id: "mcp-logs", name: "오래된 MCP 서버 로그", symbol: "doc.text",
@@ -207,8 +209,9 @@ extension AITool {
             "/usr/local/lib/node_modules/@openai/codex/node_modules/@openai/codex-darwin-x64/vendor/x86_64-apple-darwin/bin/codex",
             "/opt/homebrew/bin/codex",
             "/usr/local/bin/codex",
-            "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
-        ]),
+            // The app's own program, not the `bin/codex` script beside it: a script carries no signature to check.
+            "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+        ], team: "2DC432GLL2"),
         footprint: [.home(".codex")],
         cleanable: [
             StorageArea(id: "scratch", name: "GPT CLI 임시 파일과 캐시", symbol: "terminal",

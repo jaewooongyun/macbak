@@ -24,7 +24,8 @@ static let geminiCLI = AITool(
 - `process`: 앱 번들 이름(`Claude.app`)이 가장 먼저이고, 경로에서 바깥 번들이 이깁니다. 그래서 ChatGPT 앱 안의 `codex`는 ChatGPT로 분류됩니다. node처럼 이름으로는 알 수 없는 런타임은 스크립트 경로로 알아봅니다. 세션은 `argv0`(Claude Code처럼 도우미가 다른 이름을 쓸 때) 또는 `rootProcess`(Gemini처럼 자기 자신을 자식으로 다시 띄울 때)로 셉니다.
 - `sessions`: `perProject`는 `root/<프로젝트>/<폴더>/*.ext`이고, 더 깊은 파일(Claude의 서브에이전트 기록)은 따로 셉니다. `anywhere`는 날짜 폴더처럼 깊이와 관계없이 셉니다. 기록이 있으면 "90일 넘은 대화 기록" 후보가 자동으로 생깁니다.
 - `cleanable`: `cache`(도구가 다시 만듦, 도구가 꺼져 있을 때만 정리 가능), `download`(다시 내려받음, 골라서 지울 것), `stale(days:)`(며칠 지난 로그·임시 파일), `shared`(여러 도구가 함께 써서 보호).
-- `usage`: 계정 이름, 대화 방식(`sdkControl`은 Claude Code의 stream-json 제어 요청, `appServer`는 GPT CLI(`codex`)의 JSON-RPC), 실행 파일 후보입니다. 후보는 앞에서부터 실행할 수 있는 것을 씁니다. 앱은 터미널의 PATH를 모르므로 절대 경로로 적습니다. 앱의 PATH에는 node가 없어서 node 스크립트는 바로 끝나고 다음 후보로 넘어갑니다. 그래서 GPT CLI는 npm 패키지 안의 네이티브 바이너리를 `bin/codex`보다 앞에 적습니다. `bin/codex`는 npm이 설치했으면 node 스크립트이고, Homebrew cask가 설치했으면 프로그램 자체입니다. 이 칸이 있는 도구만 설정의 'AI 사용량'에 계정이 생깁니다.
+- `usage`: 계정 이름, 대화 방식(`sdkControl`은 Claude Code의 stream-json 제어 요청, `appServer`는 GPT CLI(`codex`)의 JSON-RPC), 실행 파일 후보, 제조사의 Apple 개발자 팀 ID입니다. 후보는 앞에서부터 보되, 링크를 푼 실제 파일이 그 팀 ID의 Developer ID로 서명돼 있을 때만 그 실제 경로로 실행합니다. 서명이 없는 스크립트나 다른 팀이 서명한 프로그램은 건너뜁니다. 그래서 GPT CLI는 npm 패키지 안의 네이티브 바이너리와, ChatGPT 앱 안의 `bin/codex` 스크립트 대신 그 스크립트가 띄우는 `CodexCLI.app` 안의 프로그램을 적습니다. 앱은 터미널의 PATH를 모르므로 절대 경로로 적습니다. GPT CLI는 훅을 끈 채(`-c features.hooks=false`) 띄웁니다. 이 칸이 있는 도구만 설정의 'AI 사용량'에 계정이 생깁니다.
+- 서명 확인과 실행 사이에 같은 사용자 권한의 다른 프로그램이 파일을 바꾸는 경합은 막지 못합니다. 서명 확인은 읽을 때마다 하며, 200 MB 프로그램 하나에 CPU 약 0.2초가 듭니다(2026-12-18 측정).
 
 ## AI 사용량 읽기 (2026-12-08)
 
