@@ -513,10 +513,31 @@ enum NodeModules {
 /// The few read-only git questions the expanded scan asks about a project. No locks taken, no hooks, no filesystem
 /// monitor started, nothing fetched.
 enum Git {
+    /// Options every git call takes, so a repository's own configuration starts no program: no hooks, no filesystem monitor.
+    static let options = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
+
+    /// The whole environment of a git call. Of the app's own only the temporary folder, `DEVELOPER_DIR` (the toolchain
+    /// `DeveloperTools.available` asked about, so `/usr/bin/git` runs the same one) and what decides the person's own git
+    /// configuration (`HOME`, `XDG_CONFIG_HOME`, every `GIT_CONFIG_*`, so "ignored" means what it means to them) are kept;
+    /// no other `GIT_*` variable picks another repository or object store. The options above and the empty transport list
+    /// still win over any configuration, inherited `-c` ones included (measured 2026-12-18). An empty `GIT_ALLOW_PROTOCOL` allows no transport whatever a repository asks for, including a fetch
+    /// of missing objects from a partial clone's remote, which could otherwise start a command the repository names; a
+    /// `protocol.<name>.allow` setting cannot lift it (measured 2026-12-18).
+    static func environment(adding extra: [String: String] = [:],
+                            inherited: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
+        var environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": inherited["HOME"] ?? NSHomeDirectory(),
+                           "TMPDIR": inherited["TMPDIR"] ?? NSTemporaryDirectory(),
+                           "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""]
+        for (name, value) in inherited where ["DEVELOPER_DIR", "XDG_CONFIG_HOME"].contains(name) || name.hasPrefix("GIT_CONFIG_") {
+            environment[name] = value
+        }
+        return environment.merging(extra) { $1 }
+    }
+
     static func run(_ root: URL, _ arguments: [String], timeout: Duration) -> Command.Output? {
         guard DeveloperTools.available else { return nil }
-        return Command.run("/usr/bin/git", ["-C", root.path(percentEncoded: false), "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
-                           + arguments, timeout: timeout, environment: ["GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1"], maxBytes: 4_000_000)
+        return Command.run("/usr/bin/git", ["-C", root.path(percentEncoded: false)] + options + arguments, timeout: timeout,
+                           environment: environment(), inheritsEnvironment: false, maxBytes: 4_000_000)
     }
 
     /// Folders git ignores whole, relative to the root, each ending in "/"; nil when git fails, times out or says too much.
@@ -532,7 +553,10 @@ enum Git {
     static func isIgnored(_ folder: URL, project: URL, until: ContinuousClock.Instant? = nil) -> Bool? {
         let relative = String(folder.path(percentEncoded: false).dropFirst(project.path(percentEncoded: false).count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let timeout = ScanSupport.budget(.seconds(10), until: until)
-        guard !relative.isEmpty, timeout > .zero, let check = run(project, ["check-ignore", "-q", "--", relative], timeout: timeout) else { return nil }
+        // "./" keeps a name starting with ":" from being read as pathspec magic; `--literal-pathspecs` would do it too, but
+        // check-ignore refuses that option (exit 128, measured 2026-12-18).
+        guard !relative.isEmpty, timeout > .zero,
+              let check = run(project, ["check-ignore", "-q", "--", "./" + relative], timeout: timeout) else { return nil }
         // 0 ignored, 1 not ignored, anything else an error.
         guard check.status == 0 || check.status == 1 else { return nil }
         return check.status == 0

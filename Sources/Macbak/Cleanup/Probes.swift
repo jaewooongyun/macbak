@@ -224,7 +224,9 @@ struct OpenFiles: Sendable {
 ///   with the same bytes (a folder document such as a `.numbers` bundle is compared file by file). Links,
 ///   submodules, git failing or taking over ten seconds all answer false.
 /// - Note: Nothing is written and the index is never read, so git does not refresh it (a write that would make the cache
-///   look used); `--no-filters` runs no `.gitattributes` filter program.
+///   look used); `--no-filters` runs no `.gitattributes` filter program. The path only says where a checkout should be,
+///   so what sits there is not trusted: git gets `Git.options` and `Git.environment` (no hooks, no transport) and the
+///   checkout's own `.git` folder by name.
 enum PackageCheckout {
     /// - Parameter reprove: when the proof fails because every object folder the checkout borrows through
     ///   `.git/objects/info/alternates` is gone (the build cache that lent them was deleted), prove it again against the
@@ -240,11 +242,14 @@ enum PackageCheckout {
               at + 2 < parts.count, DeveloperTools.available else { return false }
         let root = parts[...(at + 1)].joined(separator: "/")
         let inside = parts[(at + 2)...].joined(separator: "/")
-        if proves(url, root: root, inside: inside, environment: nil, until: until) { return true }
+        // Only a checkout with a real `.git` folder, which the proof then names outright: a folder only shaped like one
+        // (an unpacked archive, a bare repository committed into a project) is never opened as a repository.
+        var info = stat()
+        guard lstat(root + "/.git", &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return false }
+        if proves(url, root: root, inside: inside, environment: [:], until: until) { return true }
         guard reprove, let objects = sameCacheObjects(checkout: root, cache: parts[..<(at - 1)].joined(separator: "/")) else { return false }
-        // No locks, no lazy fetch: the proof only reads.
-        return proves(url, root: root, inside: inside, environment: ["GIT_ALTERNATE_OBJECT_DIRECTORIES": objects.joined(separator: ":"),
-                                                                     "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1"], until: until)
+        return proves(url, root: root, inside: inside, environment: ["GIT_ALTERNATE_OBJECT_DIRECTORIES": objects.joined(separator: ":")],
+                      until: until)
     }
 
     /// The object folders to borrow instead, or nil unless all hold: every folder the checkout's alternates name is gone
@@ -280,13 +285,15 @@ enum PackageCheckout {
     }
 
     /// The proof itself, as described on the type.
-    private static func proves(_ url: URL, root: String, inside: String, environment: [String: String]?, until: ContinuousClock.Instant?) -> Bool {
+    /// - Parameter environment: added to `Git.environment()`; nothing else of the app's environment reaches git.
+    private static func proves(_ url: URL, root: String, inside: String, environment: [String: String], until: ContinuousClock.Instant?) -> Bool {
         /// The output of a command that succeeded, empty or not; nil when it failed or no time is left.
         func run(_ arguments: [String]) -> Data? {
             let timeout = ScanSupport.budget(.seconds(10), until: until)
             guard timeout > .zero,
-                  let output = Command.run("/usr/bin/git", ["-C", root, "--literal-pathspecs"] + arguments, timeout: timeout,
-                                           environment: environment),
+                  let output = Command.run("/usr/bin/git", ["-C", root, "--git-dir=\(root)/.git", "--work-tree=\(root)", "--literal-pathspecs"]
+                                           + Git.options + arguments, timeout: timeout,
+                                           environment: Git.environment(adding: environment), inheritsEnvironment: false),
                   output.status == 0 else { return nil }
             return output.stdout
         }

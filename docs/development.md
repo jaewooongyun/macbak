@@ -111,6 +111,10 @@ AI 저장 공간을 처음 열면 폴더 검사가 약 20초 돌며 그동안 �
 4. 릴리스 준비: 변경을 커밋한 뒤 `MACBAK_RELEASE_SCANNER=<검사기> bash scripts/release.sh`를 실행합니다. 노트는 인자로 받지 않고 늘 `ReleaseNotes/v<버전>.md`를 씁니다. 파일이 없거나 빌드한 앱의 `--check-release-notes`가 틀을 거부하면 멈춥니다. 검사기는 저장소 밖에 둔 프로그램으로 파일 경로를 인자로 받아 깨끗하면 0으로 끝납니다. 0.1.0 다음 첫 업데이터 릴리스는 공개 `appcast.xml`이 아직 없으므로 `--first-updater-release`를 붙입니다. 바뀐 파일에 스크린숏 같은 이진 파일이 있으면 스크립트가 목록을 보여 주고 멈춥니다. 하나씩 직접 본 뒤 `--binaries-checked`를 붙여 다시 실행합니다. 스크립트는 DMG를 만들어 서명과 빌드 번호를 확인하고 노트를 담은 `appcast.xml`을 만듭니다. 그다음 바뀐 소스, 커밋 기록, 노트, appcast, DMG 안의 앱을 검사해 `dist/release/v<버전>/`에 모읍니다.
 5. 게시: 스크립트가 마지막에 출력한 태그와 `gh release` 명령을 사람이 차례로 실행합니다. 릴리스를 초안으로 만들어 자산을 모두 올린 뒤 공개하므로 `appcast.xml`이 없는 릴리스가 최신이 되지 않습니다.
 
+## 보안
+
+- git: 앱이 부르는 git은 모두 `Git.options`(훅 · fsmonitor 끔)와 `Git.environment`(앱 환경 중 도구 세트와 사용자 git 설정을 정하는 값(`DEVELOPER_DIR` · `HOME` · `XDG_CONFIG_HOME` · `GIT_CONFIG_*`)만 넘김 · 빈 `GIT_ALLOW_PROTOCOL`로 모든 전송 거부 · 앱의 `-c` 와 빈 전송 목록이 상속 설정보다 우선)를 씁니다. 패키지 checkout 확인은 진짜 `.git` 폴더가 있을 때만 그 폴더를 이름으로 지정해 엽니다. 경로 모양만 맞는 폴더(받은 압축 파일 등)의 설정이 프로그램을 실행하지 못하게 하려는 것입니다.
+
 ## 릴리스 노트
 
 버전마다 `ReleaseNotes/v<버전>.md` 하나를 씁니다. 같은 파일이 앱 번들(`Contents/Resources/ReleaseNotes/`, `build-app.sh`가 복사)과 appcast와 GitHub 릴리스 본문에 들어가므로 앱의 업데이트 소식은 공개한 노트와 같습니다.
