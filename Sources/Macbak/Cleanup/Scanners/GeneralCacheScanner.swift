@@ -54,30 +54,34 @@ enum GeneralCacheScanner {
 
     static func scan(_ context: ScanContext) -> [CleanupCandidate] {
         let found = classify(context)
-        let facts = TreeWalk.inspectAll(found.map(\.url), budget: .seconds(60), alarm: CacheRules.isAlarmName, notice: CacheRules.blocksShallow)
+        let managed = context.managed
+        let facts = TreeWalk.inspectAll(found.map(\.url), budget: .seconds(60),
+                                        alarm: { CacheRules.isAlarmName($0, isFolder: $1, reprove: false, managed: managed) }, notice: CacheRules.blocksShallow)
         return zip(found, facts).compactMap { candidate($0, $1, context) }
     }
 
     /// Lists and classifies every candidate (names only), dropping a folder whose own descendant is also listed so the
     /// finer rows win, as with Gradle's build cache beside its dependency cache.
-    static func classify(_ context: ScanContext) -> [Found] { classify(home: context.home, userRules: context.userRules) }
+    static func classify(_ context: ScanContext) -> [Found] {
+        classify(home: context.home, userRules: context.userRules, managed: context.managed)
+    }
 
     /// What the general scan leaves to others or never looks at: other scanners' folders, security software, the AI
     /// tools' folders (`claimed`, from `aiClaimed`).
-    static func isExcluded(_ relative: String, home: URL, claimed: [String]) -> Bool {
+    static func isExcluded(_ relative: String, home: URL, claimed: [String], managed: ManagedList = .bundled) -> Bool {
         // The owned folder itself too ("Library/Logs" for "Library/Logs/"): a rule could name it.
         if ownedElsewhere.contains(where: { owned in
             let root = owned.hasSuffix("/") ? String(owned.dropLast()) : owned
             return relative == root || relative.hasPrefix(root + "/")
         }) { return true }
-        if CleanupRoots.isManagedSoftware(relative) { return true }
+        if CleanupRoots.isManagedSoftware(relative, extra: managed) { return true }
         let folded = PathKey.fold(home.appending(path: relative).path(percentEncoded: false))
         return claimed.contains(where: { folded == $0 || folded.hasPrefix($0 + "/") })
     }
 
-    static func classify(home: URL, userRules: Set<String> = []) -> [Found] {
+    static func classify(home: URL, userRules: Set<String> = [], managed: ManagedList = .bundled) -> [Found] {
         let claimed = aiClaimed(home: home)
-        let excluded = { (relative: String) in isExcluded(relative, home: home, claimed: claimed) }
+        let excluded = { (relative: String) in isExcluded(relative, home: home, claimed: claimed, managed: managed) }
         var relatives = Set<String>()
         for pattern in patterns {
             for relative in expand(pattern, home: home) where !excluded(relative) {

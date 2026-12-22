@@ -15,6 +15,7 @@ struct TrashEmptier: Sendable {
     var askFinder: @Sendable () -> Command.Output?
     var freeSpace: @Sendable () -> Int64?
     var audit: CleanupAudit
+    var managed = ManagedList.bundled
     /// Finder may still be handing space back when it replies.
     var settle: Duration = .seconds(2)
 
@@ -30,6 +31,8 @@ struct TrashEmptier: Sendable {
 
     /// Blocks until Finder answers, up to ten minutes; call it off the main actor.
     func run() -> Result {
+        // As `CleanupExecutor` does: a build that cannot read what it must keep deletes nothing.
+        if managed.isUnreadable { return Result(emptied: false, message: "조직의 보호 목록을 읽지 못해 비우지 않았습니다") }
         let time = ISO8601DateFormatter()
         do {
             try audit.append(["event": "trash-start", "time": time.string(from: .now)])

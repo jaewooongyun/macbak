@@ -365,6 +365,17 @@ private func finderReply(_ text: String, status: Int32 = 0) -> Command.Output { 
     #expect(asked.withLock { $0 } == 0)
 }
 
+@Test func trashIsNotEmptiedByABuildThatCannotReadItsProtectedNames() throws {
+    let h = try Harness()
+    defer { h.box.remove() }
+    let asked = OSAllocatedUnfairLock(initialState: 0)
+    let emptier = TrashEmptier(askFinder: { asked.withLock { $0 += 1 }; return finderReply("ok") }, freeSpace: { 100 },
+                               audit: h.audit, managed: .unreadable, settle: .zero)
+
+    #expect(emptier.run() == .init(emptied: false, message: "조직의 보호 목록을 읽지 못해 비우지 않았습니다"))
+    #expect(asked.withLock { $0 } == 0)
+}
+
 @Test func trashEmptyingIsRecordedAndMeasured() throws {
     let h = try Harness()
     defer { h.box.remove() }

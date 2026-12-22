@@ -309,10 +309,13 @@ enum CacheRules {
     @Sendable static func isAlarmName(_ url: URL, isFolder: Bool) -> Bool { isAlarmName(url, isFolder: isFolder, reprove: false) }
 
     /// The same, with `reprove` and the proof's deadline handed to the package proof (the expanded scan only).
-    @Sendable static func isAlarmName(_ url: URL, isFolder: Bool, reprove: Bool, until: ContinuousClock.Instant? = nil) -> Bool {
+    /// - Parameter managed: the edition's added names alarm as folders too, so a row that holds one anywhere inside cannot be
+    ///   picked: a person's rule may name a parent (`Library/Group Containers`), whose own name says nothing.
+    @Sendable static func isAlarmName(_ url: URL, isFolder: Bool, reprove: Bool, until: ContinuousClock.Instant? = nil,
+                                      managed: ManagedList = .bundled) -> Bool {
         let low = url.lastPathComponent.lowercased()
         if alarmExtensions.contains(where: low.hasSuffix) { return true }
-        if isFolder { return alarmFolderNames.contains(low) }
+        if isFolder { return alarmFolderNames.contains(low) || managed.matches(url.lastPathComponent) }
         if alarmNames.contains(low) { return true }
         let folder = url.deletingLastPathComponent().path(percentEncoded: false) + "/"
         guard folder.range(of: "/credentials/", options: .caseInsensitive) != nil else { return false }
@@ -520,12 +523,20 @@ enum CacheRules {
     enum Signal: Sendable { case secret, user }
     enum Check: Sendable { case ok, user, unknown }
 
-    static func securitySoftware(_ path: String) -> Bool {
+    /// The built-in list and the names this build's edition adds to it (`ManagedList`).
+    static func securitySoftware(_ path: String) -> Bool { securitySoftware(path, extra: .bundled) }
+
+    static func securitySoftware(_ path: String, extra: ManagedList) -> Bool {
         path.split(separator: "/", omittingEmptySubsequences: false).contains { part in
             let low = part.lowercased()
-            let compact = String(low.unicodeScalars.filter { ("a"..."z").contains($0) || ("0"..."9").contains($0) }.map(Character.init))
-            return securityLong.contains(where: compact.contains) || !words(low).isDisjoint(with: securityWord)
+            let compact = compact(low)
+            return securityLong.contains(where: compact.contains) || !words(low).isDisjoint(with: securityWord) || extra.matches(String(part))
         }
+    }
+
+    /// A name in lower case with everything but ASCII letters and digits removed.
+    static func compact(_ name: String) -> String {
+        String(name.lowercased().unicodeScalars.filter { ("a"..."z").contains($0) || ("0"..."9").contains($0) }.map(Character.init))
     }
 
     /// A strong log or crash extension wins over the words in its name.

@@ -38,8 +38,8 @@ enum CleanupRoots {
     /// gained a protected child or the person's files since the scan stops being a root. The person's rules are read
     /// again too, so a folder whose rule was taken away since the scan is refused.
     /// - Important: Only folders: a single file would need its parent as a root, which would open the whole parent.
-    static func ruleRoots(home: URL) -> [URL] {
-        GeneralCacheScanner.classify(home: home, userRules: UserRuleStore(home: home).load().paths)
+    static func ruleRoots(home: URL, managed: ManagedList = .bundled) -> [URL] {
+        GeneralCacheScanner.classify(home: home, userRules: UserRuleStore(home: home).load().paths, managed: managed)
             .filter { $0.rules.tier == .precheck || $0.rules.tier == .offer || $0.aiPending }
             .filter { !GeneralCacheScanner.commandOnly.contains($0.relative) }
             .filter { (try? $0.url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true }
@@ -57,11 +57,11 @@ enum CleanupRoots {
 
     /// - Note: Also the classifier's wider list (`CacheRules.securitySoftware`: Kaspersky, Bitdefender, Trend Micro and more). With two
     ///   lists, a log folder the classifier kept as security software still went with the 30-day log clean-up.
-    static func isManagedSoftware(_ path: String) -> Bool {
+    static func isManagedSoftware(_ path: String, extra: ManagedList = .bundled) -> Bool {
         path.split(separator: "/").contains { component in
             let folded = PathKey.fold(String(component))
             return managedSoftware.contains { folded.contains($0) }
-        } || CacheRules.securitySoftware(path)
+        } || CacheRules.securitySoftware(path, extra: extra)
     }
 }
 

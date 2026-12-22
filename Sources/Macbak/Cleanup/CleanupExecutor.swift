@@ -89,6 +89,8 @@ actor CleanupExecutor {
         var judgeGrant: ProjectOutputScanner.Judge = TargetGrant.evaluate
         /// The names of the running processes, read again at the moment asked; nil when they cannot be read.
         var runningProcessNames: @Sendable () -> Set<String>? = { nil }
+        /// The names this build's edition protects besides the built-in ones.
+        var managed = ManagedList.bundled
 
         static func live() -> Dependencies {
             let home = FileManager.default.homeDirectoryForCurrentUser
@@ -263,6 +265,28 @@ actor CleanupExecutor {
         return nil
     }
 
+    /// Why nothing of this target may go, by the names on its path alone: its root's too, which the path guard does not read,
+    /// since a scanner's own root can be a folder the edition protects. Below the home only, so an account that shares a
+    /// product's name does not protect everything. A list that cannot be read stops every kind of target here.
+    private func managedPathRefusal(_ url: URL) -> String? {
+        let managed = dependencies.managed
+        if managed.isEmpty { return nil }
+        let path = url.path(percentEncoded: false)
+        let home = (PathGuard.realPath(dependencies.home) ?? dependencies.home.path(percentEncoded: false)) + "/"
+        let names = path.hasPrefix(home) ? path.dropFirst(home.count) : path[...]
+        return names.split(separator: "/").contains { managed.matches(String($0)) } ? "조직이 보호하는 프로그램의 폴더라 지우지 않습니다" : nil
+    }
+
+    /// For the rows a person picked, in an edition that adds protected names: the other two walks already look for them. Such a
+    /// folder may have appeared inside since the scan. The public build adds none and does not walk again.
+    private func managedRefusal(_ url: URL) -> String? {
+        let managed = dependencies.managed
+        if managed.isEmpty { return nil }
+        let facts = TreeWalk.inspect(url, budget: .seconds(60), alarm: { $1 && managed.matches($0.lastPathComponent) })
+        if let name = facts.alarm { return "지우기 직전에 안에서 \(name) 폴더가 보여 건너뜁니다" }
+        return facts.isComplete ? nil : "지우기 직전에 다시 훑지 못해 건너뜁니다"
+    }
+
     /// What a run would do with these rows now, deleting nothing: per row the reason it would be skipped, or nil when it
     /// would go. Each row stands for its own latest verdict. For `--scan-report`: a row shown as shallow that a run would
     /// skip is a promise the menu cannot keep, and this shows it before anyone clicks.
@@ -312,6 +336,7 @@ actor CleanupExecutor {
         guard let open = openFiles() else { return "열린 파일을 확인하지 못했습니다" }
         if let refusal = await ownerRefusal(candidate, open: open) { return refusal }
         for target in candidate.targets {
+            if let refusal = managedPathRefusal(target.path) { return refusal }
             switch target.action {
             case .removeItem:
                 if let refusal = grantRefusal(target, candidate: candidate) { return refusal }
@@ -319,6 +344,7 @@ actor CleanupExecutor {
                 if let refusal = pathRefusal(target, candidate: candidate, roots: roots, mounts: mounts) { return refusal }
                 if shallow, let refusal = Self.deepRefusal(target.path) { return refusal }
                 if Self.lifted(candidate), let refusal = Self.liftRefusal(target.path) { return refusal }
+                if !shallow, !Self.lifted(candidate), let refusal = managedRefusal(target.path) { return refusal }
                 // A borrower in this same row goes first (the scan orders it so); any other one keeps the cache.
                 let others = borrowers(of: target).filter { file in
                     !candidate.targets.contains { $0 != target && CheckoutAlternates.isInside(file, $0.path.path(percentEncoded: false)) }
@@ -372,7 +398,7 @@ actor CleanupExecutor {
             // during the walk; AI tools too after a walk). The open files (a snapshot started under five seconds ago) and
             // the path guard come last, nothing slow between them and the deletion.
             if isFolder {
-                if let refusal = shallow ? Self.deepRefusal(target.path) : Self.lifted(candidate) ? Self.liftRefusal(target.path) : nil {
+                if let refusal = shallow ? Self.deepRefusal(target.path) : Self.lifted(candidate) ? Self.liftRefusal(target.path) : managedRefusal(target.path) {
                     firstError = firstError ?? refusal
                     break
                 }
@@ -412,6 +438,7 @@ actor CleanupExecutor {
                     if self.agesChanged(candidate) { return false }
                     if shallow, Self.deepRefusal(target.path) != nil { return false }
                     if Self.lifted(candidate), Self.liftRefusal(target.path) != nil { return false }
+                    if self.managedRefusal(target.path) != nil { return false }
                     if self.ruleRefusal(target, candidate: candidate) != nil { return false }
                     if self.grantRefusal(target, candidate: candidate) != nil { return false }
                     guard self.borrowers(of: target).isEmpty,

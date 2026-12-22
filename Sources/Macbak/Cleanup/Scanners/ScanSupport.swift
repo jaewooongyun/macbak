@@ -26,6 +26,8 @@ struct ScanContext: Sendable {
     var runningNames: Set<String>?
     /// When each process running at the scan started, from the same reading: a holder's pid is tied to its launch by it.
     var processStarts: [Int32: Date] = [:]
+    /// The names this build's edition protects besides the built-in ones; tests hand in their own to the general scan.
+    var managed = ManagedList.bundled
 }
 
 enum ScanSupport {
