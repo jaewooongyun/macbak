@@ -90,13 +90,23 @@ enum SnapshotRunner {
                 failures += render(view, size: size, look: look, to: outputDirectory.appendingPathComponent("\(screen.rawValue)-off-\(name)\(suffix).png"))
             }
             // .zero = size to fit, the way the real menu bar panel sizes itself (a fixed height hid a truncation bug).
-            func panel(_ usage: AIUsage, open: String? = nil) -> some View {
+            func panel(_ usage: AIUsage, open: String? = nil, updater: AppUpdater = .disabled(reason: "")) -> some View {
                 MenuBarPanel(openAIRow: open).environment(system).environment(loop).environment(ai).environment(usage).environment(aiStorage)
-                    .environment(cleanup).environment(CleanupRunner()).environment(AppNavigation()).environment(news)
+                    .environment(cleanup).environment(CleanupRunner()).environment(AppNavigation()).environment(news).environment(updater)
             }
             failures += render(panel(off), size: .zero, look: look, to: outputDirectory.appendingPathComponent("menubar-\(name).png"))
             // Usage on: the AI module turns into a line per window; then the tools row open, and the limit, behind and signed out.
             failures += render(panel(usage), size: .zero, look: look, to: outputDirectory.appendingPathComponent("menubar-usage-\(name).png"))
+            // An edition's build: a newer version, one being installed, and one whose install failed; the same in Settings.
+            for (file, github) in editionUpdates {
+                failures += render(panel(off, updater: .fixture(github)), size: .zero, look: look,
+                                   to: outputDirectory.appendingPathComponent("menubar-\(file)-\(name).png"))
+                let updates = AppNavigation()
+                updates.settingsTab = .updates
+                let pane = SettingsView().environment(updates).environment(news).environment(system).environment(MenuBarSettings(defaults: nil))
+                    .environment(off).environment(AppUpdater.fixture(github)).environment(CleanupSettings(defaults: nil)).environment(cleanup)
+                failures += render(pane, size: .zero, look: look, to: outputDirectory.appendingPathComponent("settings-\(file)-\(name).png"))
+            }
             if name == "light" {
                 failures += render(panel(usage, open: "activity"), size: .zero, look: look,
                                    to: outputDirectory.appendingPathComponent("menubar-usage-open-light.png"))
@@ -236,12 +246,14 @@ enum SnapshotRunner {
                                                           UsageWindow(minutes: 10_080, used: 41, resetsAt: .now + 266_000)])],
                                        codex: [.windows([UsageWindow(minutes: nil, used: 24, resetsAt: .now + 1_900_000)])])
         for (name, look) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-            for (visible, state, file) in [(CGFloat(876), "closed", "menubar-panel"), (876, "open", "menubar-panel-876-open"), (700, "scroll", "menubar-panel-700")]
+            for (visible, state, file) in [(CGFloat(876), "closed", "menubar-panel"), (876, "open", "menubar-panel-876-open"),
+                                          (876, "update", "menubar-panel-876-update"), (700, "scroll", "menubar-panel-700")]
             where name == "light" || state == "closed" {
                 let heights = PanelHeights()
-                let view = MenuBarPanel(openAIRow: state == "closed" ? nil : "activity", visibleHeight: visible)
+                let view = MenuBarPanel(openAIRow: state == "closed" || state == "update" ? nil : "activity", visibleHeight: visible)
                     .environment(system).environment(loop).environment(ai).environment(accounts).environment(AIStorage())
                     .environment(cleanup).environment(CleanupRunner()).environment(AppNavigation()).environment(news)
+                    .environment(state == "update" ? AppUpdater.fixture(.fixture(found: "v1.1")) : .disabled(reason: ""))
                     .environment(\.panelFit) { heights.content = $0; heights.viewport = $1; heights.footer = $2; heights.total = $3 }
                 failures += render(view, size: .zero, look: look, to: outputDirectory.appendingPathComponent("\(file)-\(name).png"))
                 let budget = visible - PanelLayout.margin
@@ -249,7 +261,7 @@ enum SnapshotRunner {
                 let footerInside = heights.footer.height > 0 && heights.footer.maxY <= heights.total + 0.5
                 let shape = switch state {
                 case "closed": !scrolls
-                case "open": scrolls == (heights.content > PanelLayout.modulesHeight(content: .infinity, visible: visible, footer: heights.footer.height) + 0.5)
+                case "open", "update": scrolls == (heights.content > PanelLayout.modulesHeight(content: .infinity, visible: visible, footer: heights.footer.height) + 0.5)
                 default: scrolls
                 }
                 let ok = shape && footerInside && heights.total <= budget + 0.5 && heights.content > 0
@@ -298,6 +310,11 @@ enum SnapshotRunner {
             }
         }
         exit(failures == 0 ? 0 : 1)
+    }
+
+    private static var editionUpdates: [(String, GitHubUpdate)] {
+        [("update", .fixture(found: "v1.1")), ("update-busy", .fixture(found: "v1.1", step: .waiting)), ("update-latest", .fixture()),
+         ("update-failed", .fixture(found: "v1.1", problem: "설치된 앱을 옮기지 못했습니다. 시스템 설정의 개인정보 보호 및 보안 → 앱 관리에서 이 앱을 허용했는지 확인하십시오."))]
     }
 
     /// The issue sheet's states, each with a draft of its own.

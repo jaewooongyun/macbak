@@ -52,6 +52,7 @@ struct ContentView: View {
     @Environment(SystemMonitor.self) private var system
     @Environment(AppNavigation.self) private var navigation
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     @State private var selection: Screen?
     /// A screen growing out of a tapped tile, and the screen it leaves behind.
     @State private var zoom: Zoom?
@@ -193,6 +194,12 @@ struct ContentView: View {
             MainWindow.open = openWindow
             takeRequest()
             takeSheet()
+            // An edition's update that failed after the app had quit: this copy looks the same as before, so show why.
+            if GitHubUpdate.launchProblem != nil {
+                GitHubUpdate.launchProblem = nil
+                navigation.settingsTab = .updates
+                openSettings()
+            }
         }
         .onChange(of: navigation.requested) { takeRequest() }
         .onChange(of: navigation.sheet) { takeSheet() }

@@ -63,6 +63,7 @@ struct MenuBarPanel: View {
     @Environment(CleanupCoordinator.self) private var coordinator
     @Environment(CleanupRunner.self) private var runner
     @Environment(AppNavigation.self) private var navigation
+    @Environment(AppUpdater.self) private var updater
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -172,6 +173,14 @@ struct MenuBarPanel: View {
 
     private var modules: some View {
         VStack(alignment: .leading, spacing: PanelLayout.spacing) {
+            if let github = updater.github, github.hasNews {
+                PanelModule {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ModuleTitle("업데이트", symbol: "arrow.down.circle")
+                        GitHubUpdateRow(update: github).font(.callout)
+                    }
+                }
+            }
             PanelModule { vitals }
             HStack(alignment: .top, spacing: 10) {
                 if let memory = system.memory { PanelModule { memoryModule(memory) } }

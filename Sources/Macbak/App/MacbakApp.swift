@@ -6,7 +6,8 @@ enum Entry {
     /// `--version` prints `<version> (<build>)` from the bundle, which also proves the linked frameworks load;
     /// `--check-release-notes <file>` prints what breaks the release-note format and exits 1, or exits 0;
     /// `--check-managed-list` prints what is wrong with the edition's list of protected software and exits 1, or exits 0;
-    /// `--snapshot-sheets <dir>` renders the sidebar foot and the sheets, with a fit line for each, then exits.
+    /// `--snapshot-sheets <dir>` renders the sidebar foot and the sheets, with a fit line for each, then exits;
+    /// `--update-problem <reason>` starts the app as usual and shows why an edition's update did not go in.
     @MainActor static func main() {
         let args = CommandLine.arguments
         if args.contains("--version") {
@@ -25,9 +26,12 @@ enum Entry {
         } else if args.contains("--scan-report") {
             ScanReport.run()
         } else {
-            // Read before the updater starts in `MacbakApp`'s properties and sets it: true for anyone updating from 0.10 or
+            // Read before the updater starts in `MacbakApp` and sets it: true for anyone updating from 0.10 or
             // earlier, who has no record of the notes they saw.
             ReleaseNews.launchedBefore = UserDefaults.standard.bool(forKey: "SUHasLaunchedBefore")
+            if let flag = args.firstIndex(of: "--update-problem"), args.indices.contains(flag + 1) {
+                GitHubUpdate.launchProblem = args[flag + 1]
+            }
             MacbakApp.main()
         }
     }
@@ -248,7 +252,7 @@ struct MacbakApp: App {
     @State private var menuBar: MenuBarSettings
     @State private var cleanupSettings: CleanupSettings
     @State private var navigation: AppNavigation
-    @State private var updater = AppUpdater(bundle: .main)
+    @State private var updater: AppUpdater
     @State private var news = ReleaseNews(bundle: .main, defaults: .standard)
     /// The issue being written; kept while the app runs, so closing the sheet loses nothing.
     @State private var issueDraft: IssueDraft
@@ -296,6 +300,11 @@ struct MacbakApp: App {
         loop.start()
         ai.start()
         usage.start()
+        let updater = AppUpdater(bundle: .main)
+        updater.github?.isCleaning = { runner.isBusy }
+        updater.github?.isLoopRunning = { loop.isChecking }
+        updater.github?.start()
+        _updater = State(initialValue: updater)
         _usage = State(initialValue: usage)
         _system = State(initialValue: system)
         _loop = State(initialValue: loop)
@@ -333,7 +342,7 @@ struct MacbakApp: App {
         .defaultSize(width: 1180, height: 800)
         .commands {
             CommandGroup(after: .appInfo) {
-                CheckForUpdatesButton(updater: updater)
+                CheckForUpdatesButton(updater: updater, navigation: navigation)
             }
             SidebarCommands()
             CommandGroup(after: .toolbar) {
@@ -356,6 +365,7 @@ struct MacbakApp: App {
                 .environment(cleanup)
                 .environment(runner)
                 .environment(navigation)
+                .environment(updater)
         } label: {
             MenuBarLabel()
                 .environment(system)
@@ -380,9 +390,18 @@ struct MacbakApp: App {
 /// A view, not a bare button, so reading `canCheck` in its body keeps the menu item's enabled state current.
 private struct CheckForUpdatesButton: View {
     let updater: AppUpdater
+    let navigation: AppNavigation
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
-        Button("업데이트 확인…") { updater.checkNow() }
+        Button("업데이트 확인…") {
+            // Sparkle answers in a window of its own; an edition's answer shows in Settings.
+            if updater.github != nil {
+                navigation.settingsTab = .updates
+                openSettings()
+            }
+            updater.checkNow()
+        }
             .disabled(!updater.canCheck)
     }
 }

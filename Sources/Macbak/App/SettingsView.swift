@@ -316,7 +316,7 @@ struct UserRulesView: View {
     }
 }
 
-/// Sparkle's update checks, and the news bundled with this version.
+/// Sparkle's update checks, or an edition's from GitHub, and the news bundled with this version.
 struct UpdateSettingsView: View {
     @Environment(AppUpdater.self) private var updater
     @Environment(AppNavigation.self) private var navigation
@@ -330,16 +330,29 @@ struct UpdateSettingsView: View {
                 // The notes come with the app, so this works with updates off too.
                 Button("업데이트 소식") { MainWindow.showSheet(.news, navigation: navigation) }
             }
-            Group {
-                Toggle("자동으로 확인", isOn: Binding(get: { updater.automaticallyChecks }, set: { updater.setAutomaticallyChecks($0) }))
-                Toggle("새 버전을 자동으로 받아 설치",
-                       isOn: Binding(get: { updater.automaticallyInstalls }, set: { updater.setAutomaticallyInstalls($0) }))
-                    .disabled(!updater.automaticallyChecks)
+            if let github = updater.github {
+                if github.hasNews { GitHubUpdateRow(update: github).padding(.vertical, 6) }
+            } else {
+                Group {
+                    Toggle("자동으로 확인", isOn: Binding(get: { updater.automaticallyChecks }, set: { updater.setAutomaticallyChecks($0) }))
+                    Toggle("새 버전을 자동으로 받아 설치",
+                           isOn: Binding(get: { updater.automaticallyInstalls }, set: { updater.setAutomaticallyInstalls($0) }))
+                        .disabled(!updater.automaticallyChecks)
+                }
+                .disabled(updater.disabledReason != nil)
             }
-            .disabled(updater.disabledReason != nil)
         }
-        Button("지금 확인") { updater.checkNow() }
-            .disabled(!updater.canCheck || updater.disabledReason != nil)
+        HStack(spacing: 8) {
+            Button("지금 확인") { updater.checkNow() }
+                .disabled(!updater.canCheck || updater.disabledReason != nil)
+            if let github = updater.github {
+                if github.step == .checking {
+                    ProgressView().controlSize(.small)
+                } else if !github.hasNews, github.checkedAt != nil {
+                    Text("최신 버전입니다").foregroundStyle(.secondary)
+                }
+            }
+        }
         // Why updates cannot be checked at all: a state, not an explanation.
         if let reason = updater.disabledReason {
             Text(reason).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 10)
@@ -347,7 +360,10 @@ struct UpdateSettingsView: View {
     }
 
     private var info: String {
-        (!updater.automaticallyChecks
+        guard updater.github == nil else {
+            return "하루에 한 번 GitHub에서 새 버전을 확인합니다. '설치'를 누르면 받아서 확인한 뒤 앱을 끝내고 새 버전으로 다시 엽니다. 정리하는 중이면 끝난 뒤에 설치합니다. 이 Mac의 gh에 로그인한 계정을 쓰고, 확인하고 내려받을 때만 GitHub에 접속합니다."
+        }
+        return (!updater.automaticallyChecks
             ? "자동 확인이 꺼져 있어 '지금 확인'을 누를 때만 새 버전을 확인합니다."
             : updater.automaticallyInstalls
             // Sparkle installs a downloaded update on a real quit, and asks after a week without one.
