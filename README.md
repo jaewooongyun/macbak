@@ -137,5 +137,6 @@ DMG로 설치한 앱은 그다음 업데이트를 앱 안에서 받습니다. 0.
 - [메뉴 막대](docs/menubar.md)
 - [AI 도구 추가하기](docs/ai-tools.md)
 - [개발 기록](docs/development.md)
+- 조직에서 따로 빌드해 배포한다면: [판 설정](docs/development.md#판-설정)
 
 테스트는 `swift test`로 돌립니다.

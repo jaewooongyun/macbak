@@ -105,18 +105,27 @@ AI 저장 공간을 처음 열면 폴더 검사가 약 20초 돌며 그동안 �
 
 업데이트는 Sparkle로 받습니다. 앱은 하루에 한 번 GitHub Releases의 `appcast.xml`을 읽고 새 버전이 있으면 변경 내용을 보여 주며 설치할지 묻습니다. 업데이트 파일은 EdDSA 키로, 앱은 고정 인증서 `Macbak Self Signing`으로 서명합니다. 설치된 앱은 업데이트의 EdDSA 서명이 앱 안 공개 키와 맞거나 새 앱이 설치된 앱과 같은 인증서로 서명돼 있을 때 업데이트를 받습니다. 그래서 둘 중 하나만 잃었다면 남은 하나로 새 키나 새 인증서를 넘겨줄 수 있습니다. 이는 지금처럼 DMG로 내고 `SUVerifyUpdateBeforeExtraction`을 켜지 않을 때의 동작입니다. 다만 인증서가 바뀌면 macOS가 다른 앱으로 보고 Finder 제어 같은 권한을 다시 묻습니다. 잃었을 때는 새로 만들기 전에 먼저 백업에서 가져옵니다. 둘 다 잃으면 사용자가 새 버전을 직접 받아 설치해야 합니다.
 
-1. 인증서: 코드 서명용 자체 서명 인증서 `Macbak Self Signing`을 로그인 키체인에 둡니다(키체인 접근 → 인증서 지원 → 인증서 생성 · 이메일과 조직은 비움). 신뢰 설정은 바꾸지 않습니다. 처음 서명할 때 키체인이 물으면 "항상 허용"을 고릅니다. `build-app.sh`는 맨 위 `RELEASE_CERT`(인증서 SHA-1 지문)와 같은 인증서로 서명할 때만 업데이트 정보를 넣습니다. 그 인증서가 없거나 이름만 같은 다른 인증서면 업데이트를 확인하지 않는 빌드가 됩니다.
+1. 인증서: 코드 서명용 자체 서명 인증서 `Macbak Self Signing`을 로그인 키체인에 둡니다(키체인 접근 → 인증서 지원 → 인증서 생성 · 이메일과 조직은 비움). 신뢰 설정은 바꾸지 않습니다. 처음 서명할 때 키체인이 물으면 "항상 허용"을 고릅니다. `build-app.sh`는 `scripts/edition.sh`의 `CERT`(인증서 SHA-1 지문)와 같은 인증서로 서명할 때만 업데이트 정보를 넣습니다. 그 인증서가 없거나 이름만 같은 다른 인증서면 업데이트를 확인하지 않는 빌드가 됩니다.
 2. EdDSA 키: `swift build` 뒤 `.build/artifacts/sparkle/Sparkle/bin/generate_keys --account macbak`으로 만들고 출력된 공개 키를 `scripts/build-app.sh`의 `PUBLIC_ED_KEY`에 넣습니다. 백업은 암호를 건 디스크 이미지를 열고 그 안으로 바로 `generate_keys --account macbak -x <이미지 안 경로>`를 실행합니다. 내보낸 파일은 암호화되지 않은 키라 이미지 밖에 두지 않습니다. 복구는 `-f`로 가져옵니다.
 3. 버전: `scripts/build-app.sh` 맨 위 `VERSION`과 `BUILD`를 올립니다. Sparkle은 정수 `BUILD`로 새 버전을 가리므로 늘 앞 릴리스보다 커야 합니다. 같은 버전의 노트 `ReleaseNotes/v<버전>.md`를 아래 "릴리스 노트" 틀로 씁니다.
 4. 릴리스 준비: 변경을 커밋한 뒤 `MACBAK_RELEASE_SCANNER=<검사기> bash scripts/release.sh`를 실행합니다. 노트는 인자로 받지 않고 늘 `ReleaseNotes/v<버전>.md`를 씁니다. 파일이 없거나 빌드한 앱의 `--check-release-notes`가 틀을 거부하면 멈춥니다. 검사기는 저장소 밖에 둔 프로그램으로 파일 경로를 인자로 받아 깨끗하면 0으로 끝납니다. 0.1.0 다음 첫 업데이터 릴리스는 공개 `appcast.xml`이 아직 없으므로 `--first-updater-release`를 붙입니다. 바뀐 파일에 스크린숏 같은 이진 파일이 있으면 스크립트가 목록을 보여 주고 멈춥니다. 하나씩 직접 본 뒤 `--binaries-checked`를 붙여 다시 실행합니다. 스크립트는 DMG를 만들어 서명과 빌드 번호를 확인하고 노트를 담은 `appcast.xml`을 만듭니다. 그다음 바뀐 소스, 커밋 기록, 노트, appcast, DMG 안의 앱을 검사해 `dist/release/v<버전>/`에 모읍니다.
 5. 게시: 스크립트가 마지막에 출력한 태그와 `gh release` 명령을 사람이 차례로 실행합니다. 릴리스를 초안으로 만들어 자산을 모두 올린 뒤 공개하므로 `appcast.xml`이 없는 릴리스가 최신이 되지 않습니다.
+
+## 판 설정
+
+조직이 이 소스를 비공개 저장소에서 따로 빌드해 배포할 때 쓰는 설정입니다. 번들 ID와 앱 이름, 저장소, 문제 보고를 받을 저장소, 더 보호할 보안 프로그램 목록, 서명 인증서를 `edition/internal.env`와 목록 파일에 적습니다. 키의 뜻은 `scripts/edition.sh` 주석에 있습니다. 설정 파일이 없으면 지금까지와 같은 공개 앱을 만듭니다. `edition/`에 둔 파일은 git이 무시하므로(`edition/.gitignore`) 조직 저장소에서는 `git add -f`로 커밋합니다.
+
+- 업데이트: 비공개 저장소의 릴리스는 Sparkle로 받을 수 없습니다. 그래서 앱이 사용자의 gh 로그인으로 하루에 한 번 새 버전을 확인합니다. '설치'를 누르면 `tools/install.sh`가 DMG를 받아 체크섬, 설치된 앱과 같은 인증서의 서명, 번들 ID, 빌드 번호를 차례로 확인한 뒤 바꿉니다. 실패하면 옛 앱을 되돌려 이유와 함께 다시 엽니다. 첫 설치에도 같은 스크립트를 쓰고 명령은 그 파일 맨 위에 있습니다.
+- 문제 보고: 이슈가 설정한 저장소로 올라가고 화면에서 공개라는 말이 빠집니다.
+- 릴리스: `scripts/release.sh`가 판 설정을 읽으면 appcast 대신 체크섬 파일을 만들고 설치 스크립트를 그 DMG로 실제로 돌려 봅니다(`scripts/check-install.sh`). 설정 파일이 커밋되지 않았거나, push 주소가 다른 저장소를 하나라도 가리키거나, 두 저장소 가운데 하나라도 비공개가 아니거나, 같은 버전의 태그가 다른 커밋에 이미 있거나(공개 저장소에서 딸려 온 태그), 버전과 빌드 번호가 최신 릴리스보다 크지 않으면 멈춥니다. 첫 릴리스에만 `--first-updater-release`를 붙입니다.
+- 이 저장소에 실제 조직의 이름이나 목록을 넣지 않습니다. 시험은 지어낸 이름으로 합니다.
 
 ## 보안
 
 - 서명: 앱과 Sparkle 도우미 둘(Autoupdate · Updater.app)은 hardened runtime으로 서명합니다. 그래서 같은 사용자로 도는 다른 프로그램이 `DYLD_*` 환경 변수로 앱에 끼어들어 앱이 받은 권한(화면 기록 · Finder와 브라우저 제어)을 쓰지 못합니다. 앱의 entitlements(`Resources/Macbak.entitlements`)는 두 가지입니다. 라이브러리 검증 끄기는 자체 서명 인증서와 로컬 서명에 팀 ID가 없어서 필요합니다. 이것이 없으면 dyld가 함께 넣은 Sparkle.framework를 거부해 앱이 뜨지 않습니다. Apple Events 허용은 osascript로 Finder와 브라우저에 요청을 보내기 때문입니다. `release.sh`는 DMG를 만든 뒤 빌드한 앱과 DMG 안의 앱 둘 다에서 runtime 표시와 Apple Events 허용을 확인합니다.
 - git: 앱이 부르는 git은 모두 `Git.options`(훅 · fsmonitor 끔)와 `Git.environment`(앱 환경 중 도구 세트와 사용자 git 설정을 정하는 값(`DEVELOPER_DIR` · `HOME` · `XDG_CONFIG_HOME` · `GIT_CONFIG_*`)만 넘김 · 빈 `GIT_ALLOW_PROTOCOL`로 모든 전송 거부 · 앱의 `-c` 와 빈 전송 목록이 상속 설정보다 우선)를 씁니다. 패키지 checkout 확인은 진짜 `.git` 폴더가 있을 때만 그 폴더를 이름으로 지정해 엽니다. 경로 모양만 맞는 폴더(받은 압축 파일 등)의 설정이 프로그램을 실행하지 못하게 하려는 것입니다.
 - AI 사용량 프로그램: 제조사 팀 ID로 서명된 실행 파일만, 링크를 푼 그 실제 경로로 실행합니다(`docs/ai-tools.md`). 확인과 실행 사이에 같은 사용자 권한의 프로그램이 파일을 바꾸는 경합은 막지 못합니다.
-- gh(문제 보고): 서명을 확인하지 않습니다. Homebrew가 설치한 gh에는 팀 ID가 없어서 같은 규칙을 걸면 '올리기'가 늘 막힙니다. gh에 넘기는 환경에서 토큰 · 호스트 변수를 빼고 저장소 인자에 호스트를 붙이는 것은 그대로입니다.
+- gh(문제 보고와 판의 업데이트): 서명을 확인하지 않습니다. Homebrew가 설치한 gh에는 팀 ID가 없어서 같은 규칙을 걸면 '올리기'가 늘 막힙니다. gh에 넘기는 환경에서 토큰 · 호스트 변수를 빼고 저장소 인자에 호스트를 붙이는 것은 그대로입니다.
 - 지우는 곳: 정리 기록 파일은 링크를 따라가지 않고 일반 파일일 때만 씁니다. 쓰지 못하면 정리와 휴지통 비우기를 시작하지 않습니다. 문제 보고 초안 정리는 임시 폴더의 루트가 이 사용자의 진짜 폴더일 때 이름이 UUID인 진짜 폴더만 지웁니다. 시뮬레이터는 UUID 식별자만 `simctl`에 넘깁니다.
 
 ## 릴리스 노트
@@ -157,7 +166,7 @@ AI 저장 공간을 처음 열면 폴더 검사가 약 20초 돌며 그동안 �
 
 ```
 Sources/Macbak/
-  App/       진입점과 창(MacbakApp), 메뉴 막대, 설정, 업데이터(Updater), --snapshot 렌더러, --scan-report
+  App/       진입점과 창(MacbakApp), 메뉴 막대, 설정, 업데이터(Updater · 판은 GitHubUpdate), --snapshot 렌더러, --scan-report
   Cleanup/   재료(lsof·트리 워크·식별자) · 경로 가드 · 분류 규칙(CacheRules) · 대상 모델 · 스캐너(Xcode·앱 캐시·기기·개발 도구와 기타) · 코디네이터 · 실행기와 기록
   System/    디스크·메모리·CPU·GPU 조회(SystemMonitor), 판정 규칙(Evidence·evaluate), 시뮬레이터 메모리(SimulatorMemory), 정기 정리 예약
   AI/        도구 카탈로그(AICatalog) · 프로세스 분류 · 세션·작업 판독 · 감시기 · 저장 공간 스캐너 · 기기 AI 탐색(CacheExplorer)
@@ -166,4 +175,6 @@ Sources/Macbak/
 Tests/MacbakTests/   안전 게이트 · 실행기 · 기업 보안 제외 · 시뮬레이터 판정 · 판정 규칙 · 분류 규칙(Python 대조 675행) · 기기 AI 판정 · AI 분류와 기록 집계 · 활동 링 · 예약 계산
 scripts/build-app.sh  릴리스 빌드와 앱 번들 만들기(Sparkle 넣기 · 서명)
 scripts/release.sh    릴리스 준비(빌드 번호 · appcast · 공개 전 검사 · 게시 명령 출력)
+scripts/edition.sh    판 설정 읽기(기본값은 공개 앱) · scripts/check-install.sh 설치 스크립트 확인
+tools/install.sh      판의 첫 설치와 업데이트(판을 빌드할 때만 앱에 들어감)
 ```
