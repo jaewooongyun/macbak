@@ -14,13 +14,19 @@
 # exits 0 only when they are clean. --first-updater-release accepts a missing public feed (HTTP 404), which happens once,
 # for the first release after 0.1.0; any other failure to read the feed stops the release. --binaries-checked says a
 # person has looked at the changed binary files (screenshots, icons), which no scan can read.
+#
+# An edition (scripts/edition.sh) goes to its own private repository with gh instead: no feed, appcast, EdDSA signature or
+# outside scanner, but a checksum file, a real run of its installer (check-install.sh) and five checks of its own: its
+# settings are committed, every push address is that repository, both repositories are private, the tag is not another
+# commit's, and the version and build number are above the latest release's. --first-updater-release then stands for the first release
+# in that repository.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BIN="$ROOT/.build/artifacts/sparkle/Sparkle/bin"
-# The release certificate, pinned in build-app.sh. macOS ties the app's permissions (such as Finder control) to it, so a
+source "$ROOT/scripts/edition.sh"
+# The release certificate, pinned in edition.sh. macOS ties the app's permissions (such as Finder control) to it, so a
 # release signed with a recreated certificate would make every user grant them again.
-RELEASE_CERT="$(sed -n 's/^RELEASE_CERT=//p' "$ROOT/scripts/build-app.sh")"
-SIGN_REQUIREMENT="identifier \"local.roomloop.native\" and certificate leaf = H\"$(printf '%s' "$RELEASE_CERT" | tr 'A-F' 'a-f')\""
+SIGN_REQUIREMENT="identifier \"$BUNDLE_ID\" and certificate leaf = H\"$(printf '%s' "$CERT" | tr 'A-F' 'a-f')\""
 
 die() { echo "release: $*" >&2; exit 1; }
 
@@ -68,6 +74,78 @@ feed_gate() {
     [[ "$latest" =~ ^[0-9]+$ ]] || { echo "release: could not read a build number from the public feed" >&2; return 1; }
     [ "$4" -gt "$latest" ] || { echo "release: build $4 is not newer than the published build $latest" >&2; return 1; }
 }
+
+# --- An edition's own checks ---
+
+# $1 the repository's folder · then the edition's files: each is in the commit being released, as it is on disk. `git status`
+# says nothing of them while they are only ignored.
+edition_committed() {
+    local folder="$1" file
+    shift
+    for file in "$@"; do
+        # Of a link, git holds only where it points.
+        [ ! -L "$file" ] && git -C "$folder" ls-files --error-unmatch -- "$file" >/dev/null 2>&1 && git -C "$folder" diff --quiet HEAD -- "$file" \
+            || { echo "release: $file is not committed (git add -f)" >&2; return 1; }
+    done
+}
+
+# $1 the repository's folder · $2 owner/name: every address `git push origin` writes to is that repository.
+pushes_only_to() {
+    local addresses address want
+    addresses="$(git -C "$1" remote get-url --push --all origin 2>/dev/null)" && [ -n "$addresses" ] || { echo "release: there is no origin to push to" >&2; return 1; }
+    want="$(tr 'A-Z' 'a-z' <<<"$2")"
+    while IFS= read -r address; do
+        address="$(tr 'A-Z' 'a-z' <<<"$address")"
+        case "${address%.git}" in
+            "https://github.com/$want" | "git@github.com:$want" | "ssh://git@github.com/$want") ;;
+            *) echo "release: origin also pushes somewhere other than $2" >&2; return 1 ;;
+        esac
+    done <<<"$addresses"
+}
+
+# $1 gh's exit · $2 the repository's "private" value · $3 owner/name. The outside word scan is skipped only because nobody
+# outside can read these.
+private_gate() {
+    [ "$1" -eq 0 ] && [ "$2" = true ] || { echo "release: $3 is not a private repository, or could not be read" >&2; return 1; }
+}
+
+# $1 gh's exit for the release list · $2 how many are published · $3 the latest release's BUILD · $4 new build · $5 "first"
+# The tag names the version people see, so the build number comes from the sources at that tag.
+edition_build_gate() {
+    [ "$1" -eq 0 ] && [[ "$2" =~ ^[0-9]+$ ]] || { echo "release: could not read the repository's releases" >&2; return 1; }
+    if [ "$2" -eq 0 ]; then
+        [ "$5" = first ] && { echo "release: no release yet; first one" >&2; return 0; }
+        echo "release: the repository has no release; pass --first-updater-release only for the first one" >&2
+        return 1
+    fi
+    [[ "$3" =~ ^[0-9]+$ ]] || { echo "release: could not read the latest release's build number" >&2; return 1; }
+    [ "$4" -gt "$3" ] || { echo "release: build $4 is not newer than the published build $3" >&2; return 1; }
+}
+
+# $1 the latest release's tag · $2 the new version: above it number by number, as the app compares them
+# (ReleaseNotes.isOlder); installed copies would never offer it otherwise.
+version_rises() {
+    local form='^[0-9]+(\.[0-9]+)*$' IFS=. old new i
+    if [[ "${1#v}" =~ $form ]] && [[ "$2" =~ $form ]]; then
+        old=(${1#v}) new=($2)
+        for ((i = 0; i < ${#old[@]} || i < ${#new[@]}; i++)); do
+            [ $((10#${new[i]:-0})) -le $((10#${old[i]:-0})) ] || return 0
+            [ $((10#${new[i]:-0})) -eq $((10#${old[i]:-0})) ] || break
+        done
+    fi
+    echo "release: version $2 is not above the latest release, $1" >&2
+    return 1
+}
+
+# $1 the repository's folder · $2 the tag: free, or already on the commit being released. A copy of the public repository
+# may hold that repository's tags, and publishing one of them would release its commit, which has no edition.
+tag_is_ours() {
+    local at
+    at="$(git -C "$1" rev-parse -q --verify "refs/tags/$2^{commit}")" || return 0
+    [ "$at" = "$(git -C "$1" rev-parse HEAD)" ] || { echo "release: $2 is already the tag of another commit" >&2; return 1; }
+}
+
+gh_api() { gh api --hostname github.com "$@" 2>/dev/null </dev/null; }
 
 # Not strict UTF-8, so no text scan can read it. macOS iconv lets some invalid sequences through, so Python decodes it.
 is_binary() { ! python3 -I -c 'import sys; open(sys.argv[1], encoding="utf-8").read()' "$1" 2>/dev/null; }
@@ -232,7 +310,7 @@ self_test() {
     expect fail allows_apple_events "$t/ae-false"
     expect fail allows_apple_events "$t/without-runtime"
     [[ "$SIGN_REQUIREMENT" =~ certificate\ leaf\ =\ H\"[0-9a-f]{40}\"$ ]] \
-        || { echo "FAIL: the signing requirement did not pick up RELEASE_CERT from build-app.sh"; fails=$((fails + 1)); }
+        || { echo "FAIL: the signing requirement did not pick up CERT from edition.sh"; fails=$((fails + 1)); }
 
     printf '# 제목입니다\n<!-- 맨 위의 주석 -->\n요약 줄입니다.\n\n## 공간 지도 · 디스크 <!-- rectangle.split.2x2 -->\n한 줄 설명입니다.\n<!-- 여러\n줄 -->\n' > "$t/notes.md"
     strip_note_comments "$t/notes.md" > "$t/stripped.md"
@@ -252,6 +330,55 @@ self_test() {
     expect fail parse_args --first-updater-release ReleaseNotes/v0.11.0.md
     expect fail parse_args --unknown
 
+    # An edition's settings: committed, not only ignored or changed since.
+    git init -q "$t/org"
+    mkdir "$t/org/edition"
+    echo 'edition/' > "$t/org/.gitignore"
+    echo 'BUNDLE_ID=x' > "$t/org/edition/internal.env"
+    echo '{}' > "$t/org/edition/list.json"
+    org() { git -C "$t/org" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@" >/dev/null; }
+    org add .gitignore
+    org commit -q -m 1
+    expect fail edition_committed "$t/org" "$t/org/edition/internal.env"
+    org add -f edition/internal.env
+    org commit -q -m 2
+    expect pass edition_committed "$t/org" "$t/org/edition/internal.env"
+    expect fail edition_committed "$t/org" "$t/org/edition/internal.env" "$t/org/edition/list.json"
+    echo 'BUNDLE_ID=y' > "$t/org/edition/internal.env"
+    expect fail edition_committed "$t/org" "$t/org/edition/internal.env"
+    # Every push address counts, a second one too.
+    expect fail pushes_only_to "$t/org" owner/app
+    org remote add origin https://github.com/Owner/app.git
+    expect pass pushes_only_to "$t/org" owner/app
+    expect fail pushes_only_to "$t/org" owner/ap
+    org remote set-url --add --push origin git@github.com:owner/app.git
+    expect pass pushes_only_to "$t/org" owner/app
+    org remote set-url --add --push origin https://github.com/someone/app.git
+    expect fail pushes_only_to "$t/org" owner/app
+    rm "$t/org/edition/internal.env"
+    ln -s ../outside.env "$t/org/edition/internal.env"
+    org add -f edition/internal.env
+    org commit -q -m link
+    expect fail edition_committed "$t/org" "$t/org/edition/internal.env"
+    for rise in "v1.2.0 1.2.1" "v1.2.0 1.10" "v1.9 1.10.0" "v1.2 1.2.0.1" "v1.08 1.9"; do expect pass version_rises $rise; done
+    for rise in "v1.2.0 1.2.0" "v1.2.0 1.2.0.0" "v1.2 1.2.0" "v1.10.0 1.9.9" "v2.0 1.9" "latest 1.0"; do expect fail version_rises $rise; done
+    expect pass tag_is_ours "$t/org" v1.0
+    org tag -a v1.0 -m 1
+    expect pass tag_is_ours "$t/org" v1.0
+    org commit -q --allow-empty -m 3
+    expect fail tag_is_ours "$t/org" v1.0
+    expect pass private_gate 0 true owner/app
+    expect fail private_gate 0 false owner/app
+    expect fail private_gate 0 "" owner/app
+    expect fail private_gate 1 true owner/app
+    expect pass edition_build_gate 0 3 17 18 ""
+    expect fail edition_build_gate 0 3 18 18 ""
+    expect fail edition_build_gate 0 3 "" 18 first
+    expect pass edition_build_gate 0 0 "" 18 first
+    expect fail edition_build_gate 0 0 "" 18 ""
+    expect fail edition_build_gate 1 0 "" 18 first
+    expect fail edition_build_gate 0 "" "" 18 first
+
     [ "$fails" -eq 0 ] || { echo "SELF-TEST FAILED ($fails)"; return 1; }
     echo "SELF-TEST OK"
 }
@@ -261,21 +388,38 @@ if [ "${1:-}" = --self-test ]; then
     exit
 fi
 
-USAGE="usage: MACBAK_RELEASE_SCANNER=<scanner> scripts/release.sh [--first-updater-release] [--binaries-checked] (the notes are ReleaseNotes/v<version>.md)"
+USAGE="usage: MACBAK_RELEASE_SCANNER=<scanner> scripts/release.sh [--first-updater-release] [--binaries-checked] (the notes are ReleaseNotes/v<version>.md; an edition needs no scanner)"
 parse_args "$@" || die "$USAGE"
-[ -n "${MACBAK_RELEASE_SCANNER:-}" ] && [ -x "$MACBAK_RELEASE_SCANNER" ] || die "set MACBAK_RELEASE_SCANNER to the outside scanner first"
+[ -z "${MACBAK_EDITION:-}" ] || die "MACBAK_EDITION is for tests; a release reads edition/internal.env"
 cd "$ROOT"
+if [ -z "$EDITION" ]; then
+    [ -n "${MACBAK_RELEASE_SCANNER:-}" ] && [ -x "$MACBAK_RELEASE_SCANNER" ] || die "set MACBAK_RELEASE_SCANNER to the outside scanner first"
+fi
 [ -z "$(git status --porcelain)" ] || die "commit or stash local changes first; the release must match a commit"
+if [ -n "$EDITION" ]; then
+    edition_committed "$ROOT" "$EDITION" "$MANAGED_LIST" || die "commit the edition's settings first"
+    pushes_only_to "$ROOT" "$REPOSITORY" || die "point origin at $REPOSITORY only"
+    for repository in "$REPOSITORY" "$ISSUES"; do
+        status=0
+        answer="$(gh_api "repos/$repository" --jq .private)" || status=$?
+        private_gate "$status" "$answer" "$repository" || die "an edition is released only among private repositories"
+    done
+fi
 
 DIST="${MACBAK_DIST:-$ROOT/dist}"
 MACBAK_DIST="$DIST" bash scripts/make-dmg.sh
-APP="$DIST/Macbak.app"
+APP="$DIST/$APP_NAME.app"
 pb() { /usr/libexec/PlistBuddy -c "Print :$1" "$APP/Contents/Info.plist"; }
 VERSION="$(pb CFBundleShortVersionString)"
 BUILD="$(pb CFBundleVersion)"
-FEED="$(pb SUFeedURL 2>/dev/null || true)"
-[ -n "$FEED" ] || die "this build has no update feed; it was not signed with the release certificate"
-feed_url_ok "$FEED" || die "SUFeedURL is not a GitHub Releases latest-asset HTTPS address: $FEED"
+if [ -n "$EDITION" ]; then
+    [ "$(pb MacbakUpdate 2>/dev/null || true)" = "$UPDATE" ] || die "this build does not update itself; it was not signed with the edition's certificate"
+    tag_is_ours "$ROOT" "v$VERSION" || die "delete the tag if it came from the public repository, or raise VERSION and BUILD in scripts/build-app.sh"
+else
+    FEED="$(pb SUFeedURL 2>/dev/null || true)"
+    [ -n "$FEED" ] || die "this build has no update feed; it was not signed with the release certificate"
+    feed_url_ok "$FEED" || die "SUFeedURL is not a GitHub Releases latest-asset HTTPS address: $FEED"
+fi
 check_signature "$APP"
 check_runtime "$APP"
 DMG="$DIST/Macbak-$VERSION.dmg"
@@ -285,44 +429,64 @@ NOTES="$(pick_notes "$ROOT" "$VERSION")" || die "write ReleaseNotes/v$VERSION.md
 WORK="$(mktemp -d)"
 trap 'hdiutil detach "$WORK/mnt" >/dev/null 2>&1 || true; rm -rf "$WORK"' EXIT
 
-set +e
-STATUS="$(curl -sS -L --proto =https --max-time 60 -o "$WORK/public.xml" -w '%{http_code}' "$FEED")"
-CURL=$?
-set -e
-feed_gate "$CURL" "$STATUS" "$WORK/public.xml" "$BUILD" "$FIRST"
+# What an installed copy reads to update itself: the appcast, or the checksum beside an edition's DMG.
+if [ -n "$EDITION" ]; then
+    status=0 previous=""
+    published="$(gh_api "repos/$REPOSITORY/releases?per_page=100" --jq '[.[] | select(.draft | not)] | length')" || status=$?
+    if [ "$status" -eq 0 ] && [ "$published" != 0 ]; then
+        latest="$(gh_api "repos/$REPOSITORY/releases/latest" --jq .tag_name)" || latest=""
+        [ -z "$latest" ] || previous="$(gh_api -H "Accept: application/vnd.github.raw" "repos/$REPOSITORY/contents/scripts/build-app.sh?ref=$latest" | sed -n 's/^BUILD=//p')" || previous=""
+    fi
+    edition_build_gate "$status" "$published" "$previous" "$BUILD" "$FIRST"
+    [ "$published" = 0 ] || version_rises "$latest" "$VERSION" || die "raise VERSION and BUILD in scripts/build-app.sh"
+    mkdir "$WORK/dmg"
+    cp "$DMG" "$WORK/dmg/"
+    UPDATE_FILE="$WORK/Macbak-$VERSION.dmg.sha256"
+    (cd "$WORK/dmg" && shasum -a 256 "Macbak-$VERSION.dmg") > "$UPDATE_FILE"
+    bash scripts/check-install.sh "$WORK/dmg" >&2 || die "tools/install.sh does not install this DMG"
+else
+    set +e
+    STATUS="$(curl -sS -L --proto =https --max-time 60 -o "$WORK/public.xml" -w '%{http_code}' "$FEED")"
+    CURL=$?
+    set -e
+    feed_gate "$CURL" "$STATUS" "$WORK/public.xml" "$BUILD" "$FIRST"
 
-mkdir "$WORK/feed"
-cp "$DMG" "$WORK/feed/"
-strip_note_comments "$NOTES" > "$WORK/feed/Macbak-$VERSION.md"
-"$BIN/generate_appcast" --account macbak --download-url-prefix "${FEED%/latest/download/*}/download/v$VERSION/" \
-    --embed-release-notes --maximum-deltas 0 "$WORK/feed" >&2
-APPCAST="$WORK/feed/appcast.xml"
-FIRST_LINE="$(first_note_line "$NOTES")"
-# -e: a Markdown bullet ("- Fixed …") would otherwise be read as an option.
-[ -n "$FIRST_LINE" ] && grep -qF -e "$FIRST_LINE" "$APPCAST" || die "the appcast does not carry the release notes"
-grep -q "<sparkle:version>$BUILD</sparkle:version>" "$APPCAST" || die "the appcast does not name build $BUILD"
-APP_KEY="$(pb SUPublicEDKey)"
-KEYCHAIN_KEY="$("$BIN/generate_keys" --account macbak -p 2>/dev/null | tail -1 || true)"
-SIGNATURE="$(xmllint --xpath 'string(//enclosure/@*[local-name()="edSignature"])' "$APPCAST" 2>/dev/null || true)"
-signature_gate "$APP_KEY" "$KEYCHAIN_KEY" "$SIGNATURE" \
-    || die "the update is not signed for installed copies; restore the EdDSA key from its backup (generate_keys --account macbak -f)"
-"$BIN/sign_update" --account macbak --verify "$DMG" "$SIGNATURE" >/dev/null 2>&1 || die "the update's EdDSA signature does not verify"
+    mkdir "$WORK/feed"
+    cp "$DMG" "$WORK/feed/"
+    strip_note_comments "$NOTES" > "$WORK/feed/Macbak-$VERSION.md"
+    "$BIN/generate_appcast" --account macbak --download-url-prefix "${FEED%/latest/download/*}/download/v$VERSION/" \
+        --embed-release-notes --maximum-deltas 0 "$WORK/feed" >&2
+    UPDATE_FILE="$WORK/feed/appcast.xml"
+    FIRST_LINE="$(first_note_line "$NOTES")"
+    # -e: a Markdown bullet ("- Fixed …") would otherwise be read as an option.
+    [ -n "$FIRST_LINE" ] && grep -qF -e "$FIRST_LINE" "$UPDATE_FILE" || die "the appcast does not carry the release notes"
+    grep -q "<sparkle:version>$BUILD</sparkle:version>" "$UPDATE_FILE" || die "the appcast does not name build $BUILD"
+    APP_KEY="$(pb SUPublicEDKey)"
+    KEYCHAIN_KEY="$("$BIN/generate_keys" --account macbak -p 2>/dev/null | tail -1 || true)"
+    SIGNATURE="$(xmllint --xpath 'string(//enclosure/@*[local-name()="edSignature"])' "$UPDATE_FILE" 2>/dev/null || true)"
+    signature_gate "$APP_KEY" "$KEYCHAIN_KEY" "$SIGNATURE" \
+        || die "the update is not signed for installed copies; restore the EdDSA key from its backup (generate_keys --account macbak -f)"
+    "$BIN/sign_update" --account macbak --verify "$DMG" "$SIGNATURE" >/dev/null 2>&1 || die "the update's EdDSA signature does not verify"
+fi
 
-# What goes public: changed sources and commit records since the last tag, the notes, the appcast and the DMG's app.
+# What goes out: changed sources and commit records since the last tag, the notes, the update file and the DMG's app. An
+# edition's commit records leave out who wrote them: only colleagues read them, and an account name there is no leak.
 PREV="$(git describe --tags --abbrev=0 2>/dev/null || true)"
 SOURCES=()
 while IFS= read -r -d '' f; do SOURCES+=("$ROOT/$f"); done \
     < <(if [ -n "$PREV" ]; then git diff -z --name-only --diff-filter=d "$PREV" HEAD; else git ls-files -z; fi)
-git log --format='%an <%ae>%n%cn <%ce>%n%B' ${PREV:+"$PREV..HEAD"} > "$WORK/commits.txt"
+RECORD='%an <%ae>%n%cn <%ce>%n%B'
+[ -z "$EDITION" ] || RECORD='%B'
+git log --format="$RECORD" ${PREV:+"$PREV..HEAD"} > "$WORK/commits.txt"
 mkdir "$WORK/mnt"
 hdiutil attach -readonly -nobrowse -mountpoint "$WORK/mnt" "$DMG" >/dev/null
-check_runtime "$WORK/mnt/Macbak.app"
-cp "$WORK/mnt/Macbak.app/Contents/Info.plist" "$WORK/Info.plist"
-strings -a "$WORK/mnt/Macbak.app/Contents/MacOS/Macbak" > "$WORK/macbak-strings.txt"
-find "$WORK/mnt/Macbak.app" -type f -perm -u+x -exec strings -a {} + > "$WORK/bundle-strings.txt"
+check_runtime "$WORK/mnt/$APP_NAME.app"
+cp "$WORK/mnt/$APP_NAME.app/Contents/Info.plist" "$WORK/Info.plist"
+strings -a "$WORK/mnt/$APP_NAME.app/Contents/MacOS/Macbak" > "$WORK/macbak-strings.txt"
+find "$WORK/mnt/$APP_NAME.app" -type f -perm -u+x -exec strings -a {} + > "$WORK/bundle-strings.txt"
 hdiutil detach "$WORK/mnt" >/dev/null
 
-OURS=("$WORK/commits.txt" "$NOTES" "$APPCAST" "$WORK/Info.plist" "$WORK/macbak-strings.txt")
+OURS=("$WORK/commits.txt" "$NOTES" "$UPDATE_FILE" "$WORK/Info.plist" "$WORK/macbak-strings.txt")
 BINARIES=()
 for f in ${SOURCES[@]+"${SOURCES[@]}"}; do
     if is_binary "$f"; then BINARIES+=("$f"); else OURS+=("$f"); fi
@@ -332,17 +496,24 @@ if [ "${#BINARIES[@]}" -gt 0 ] && [ -z "$BINARIES_CHECKED" ]; then
     printf '  %s\n' "${BINARIES[@]#"$ROOT/"}" >&2
     exit 1
 fi
-# Sparkle's own binaries carry their authors' contact strings, so the mail rule reads only what this project wrote.
-scan_mail "${OURS[@]}" || die "release files hold a mail address"
+if [ -z "$EDITION" ]; then
+    # Sparkle's own binaries carry their authors' contact strings, so the mail rule reads only what this project wrote.
+    scan_mail "${OURS[@]}" || die "release files hold a mail address"
+fi
 scan_paths "${OURS[@]}" "$WORK/bundle-strings.txt" || die "release files hold local details"
-run_scanner "${OURS[@]}" "$WORK/bundle-strings.txt" || die "the outside scan failed"
+if [ -z "$EDITION" ]; then
+    run_scanner "${OURS[@]}" "$WORK/bundle-strings.txt" || die "the outside scan failed"
+fi
 
 OUT="$DIST/release/v$VERSION"
 rm -rf "$OUT"
 mkdir -p "$OUT"
-cp "$DMG" "$APPCAST" "$OUT/"
+cp "$DMG" "$UPDATE_FILE" "$OUT/"
 cp "$NOTES" "$OUT/notes.md"
+# An edition's commands name the repository, so gh cannot pick another one from the folder's remotes.
+REPO_OPTION=""
+[ -z "$EDITION" ] || REPO_OPTION=" --repo github.com/$REPOSITORY"
 printf '\nReady: %s\nPublish by hand, in this order:\n' "$OUT"
-printf '  %s\n' "git tag -a v$VERSION -m \"Macbak $VERSION\"" "git push origin v$VERSION" \
-    "gh release create v$VERSION --draft --title \"Macbak $VERSION\" --notes-file \"$OUT/notes.md\" \"$OUT/Macbak-$VERSION.dmg\" \"$OUT/appcast.xml\"" \
-    "gh release edit v$VERSION --draft=false"
+printf '  %s\n' "git tag -a v$VERSION -m \"$APP_NAME $VERSION\"" "git push origin v$VERSION" \
+    "gh release create v$VERSION$REPO_OPTION --draft --title \"$APP_NAME $VERSION\" --notes-file \"$OUT/notes.md\" \"$OUT/Macbak-$VERSION.dmg\" \"$OUT/$(basename "$UPDATE_FILE")\"" \
+    "gh release edit v$VERSION$REPO_OPTION --draft=false"
