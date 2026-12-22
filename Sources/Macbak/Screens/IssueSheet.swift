@@ -33,7 +33,7 @@ struct GitHubStatus: Equatable, Sendable {
 /// when gh cannot. The draft outlives the sheet.
 struct IssueSheet: View {
     var width: CGFloat = 560
-    var repository = AppInfo.repository
+    var repository = AppInfo.issueRepository()
     /// The snapshots' state; nil reads gh when the sheet opens.
     var preset: GitHubStatus?
     var presetCode: String?
@@ -94,9 +94,9 @@ struct IssueSheet: View {
 
     private var form: some View {
         @Bindable var draft = draft
+        let wording = IssueWording.current
         return VStack(alignment: .leading, spacing: 16) {
-            SheetHeader(eyebrow: "GitHub 공개 이슈", tint: .orange,
-                        info: "누구나 볼 수 있는 글입니다. 회사 이름과 개인 경로, 파일 이름은 빼고 쓰면 됩니다.", title: "문제 보고") {
+            SheetHeader(eyebrow: wording.eyebrow, tint: .orange, info: wording.form, title: "문제 보고") {
                 Button(action: openBrowser) {
                     HStack(spacing: 3) {
                         Text("브라우저에서 열기")
@@ -171,7 +171,7 @@ struct IssueSheet: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Text("첨부").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                InfoButton(text: "이미지와 동영상은 각각 10 MB까지 올릴 수 있습니다(PNG, JPG, GIF, SVG, MP4, MOV, WebM). 끌어 놓거나 ⌘V로 붙여도 됩니다. 첨부도 공개되니 회사 이름과 경로, 알림이 찍히지 않았는지 한 번 보면 좋습니다. 브라우저에서 이어 쓰면 파일은 직접 끌어 놓아야 합니다.")
+                InfoButton(text: IssueWording.current.attachments)
             }
             let rows = VStack(spacing: 0) {
                 ForEach(draft.attachments) { attachment in
@@ -270,7 +270,7 @@ struct IssueSheet: View {
 
     private var posting: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SheetHeader(eyebrow: "GitHub 공개 이슈", tint: .orange, title: "문제 보고")
+            SheetHeader(eyebrow: IssueWording.current.eyebrow, tint: .orange, title: "문제 보고")
             VStack(alignment: .leading, spacing: 8) {
                 Text(draft.attachments.isEmpty ? "올리는 중" : "첨부 \(draft.attachments.count)개 올리는 중")
                 ProgressView().progressViewStyle(.linear)
@@ -282,7 +282,7 @@ struct IssueSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             switch outcome {
             case .posted(let url):
-                SheetHeader(eyebrow: "GitHub 공개 이슈", tint: .orange, title: "이슈를 올렸습니다")
+                SheetHeader(eyebrow: IssueWording.current.eyebrow, tint: .orange, title: "이슈를 올렸습니다")
                 IssueLink(url: url)
                 HStack(spacing: 8) {
                     Spacer()
@@ -293,7 +293,7 @@ struct IssueSheet: View {
                     .keyboardShortcut(.defaultAction)
                 }
             case .partly(let url):
-                SheetHeader(eyebrow: "GitHub 공개 이슈", tint: .orange, title: "이슈를 올렸습니다")
+                SheetHeader(eyebrow: IssueWording.current.eyebrow, tint: .orange, title: "이슈를 올렸습니다")
                 IssueLink(url: url)
                 HStack(spacing: 6) {
                     Text("첨부 일부는 빠졌을 수 있습니다").foregroundStyle(.secondary)
@@ -312,7 +312,7 @@ struct IssueSheet: View {
                     .keyboardShortcut(.defaultAction)
                 }
             case .unconfirmed:
-                SheetHeader(eyebrow: "GitHub 공개 이슈", tint: .orange, title: "올라갔는지 확인하지 못했습니다")
+                SheetHeader(eyebrow: IssueWording.current.eyebrow, tint: .orange, title: "올라갔는지 확인하지 못했습니다")
                 HStack(spacing: 6) {
                     Text("다시 올리기 전에 GitHub에서 확인하십시오").foregroundStyle(.secondary)
                     InfoButton(text: "GitHub에 이미 올라갔을 수 있습니다. 같은 글이 두 번 올라가지 않게 먼저 확인하십시오. 양식으로 돌아가면 글은 그대로 있습니다.")

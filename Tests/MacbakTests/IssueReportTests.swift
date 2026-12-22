@@ -182,6 +182,8 @@ private func wait(until done: () -> Bool) async throws {
             #expect(outcome != .posted(issue))
         }
         #expect(GitHubCLI.outcome(status: nil, stdout: Data(), repository: "owner/repo") == .unconfirmed)
+        // GitHub's own spelling of the repository's name comes back, not the build's.
+        #expect(GitHubCLI.outcome(status: 0, stdout: Data("\(issue)".utf8), repository: "Owner/Repo") == .posted(issue))
         // Another repository's address is not this issue.
         #expect(GitHubCLI.outcome(status: 0, stdout: Data("https://github.com/other/repo/issues/42".utf8), repository: "owner/repo") == .unconfirmed)
     }
@@ -305,6 +307,59 @@ private func wait(until done: () -> Bool) async throws {
         #expect(!login.isRunning)
         try await Task.sleep(for: .milliseconds(300))
         #expect(!ended)
+    }
+
+    // MARK: Where reports go, and who reads them
+
+    /// The addresses a report uses: gh's arguments, the browser draft, the page to check on it. With the release page beside them.
+    private func addresses(_ info: [String: Any]) throws -> (gh: [String], browser: String, check: String, releases: String) {
+        let fake = try fakeGH()
+        defer { fake.remove() }
+        let repository = try #require(AppInfo.issueRepository(in: info))
+        _ = GitHubCLI(path: fake.gh.path, repository: repository, inherited: fake.gh.inherited).create(title: "제목", body: "글", attachments: [])
+        return (try #require(fake.calls.last).arguments,
+                try #require(GitHubCLI.browserURL(repository: repository, title: "제목", body: "글")).url.absoluteString,
+                try #require(GitHubCLI.checkURL(repository: repository, login: "tester")).absoluteString,
+                try #require(AppInfo.releasesURL(in: info)).absoluteString)
+    }
+
+    @Test func issuesGoToTheirOwnRepositoryWhenTheBuildNamesOne() throws {
+        let used = try addresses(["MacbakRepository": "hooli/app", "MacbakIssues": "hooli/help", "MacbakIssuesPrivate": true])
+        #expect(Array(used.gh.prefix(4)) == ["issue", "create", "--repo", "github.com/hooli/help"])
+        #expect(used.browser.hasPrefix("https://github.com/hooli/help/issues/new?"))
+        #expect(used.check == "https://github.com/hooli/help/issues?q=is:issue+author:tester")
+        // The versions stay where the app is released.
+        #expect(used.releases == "https://github.com/hooli/app/releases")
+    }
+
+    @Test func issuesStayWithTheReleaseRepositoryOtherwise() throws {
+        let used = try addresses(["MacbakRepository": "hooli/app"])
+        #expect(Array(used.gh.prefix(4)) == ["issue", "create", "--repo", "github.com/hooli/app"])
+        #expect(used.browser.hasPrefix("https://github.com/hooli/app/issues/new?"))
+        #expect(used.check == "https://github.com/hooli/app/issues?q=is:issue+author:tester")
+        #expect(used.releases == "https://github.com/hooli/app/releases")
+        #expect(!AppInfo.issuesArePrivate(in: ["MacbakRepository": "hooli/app"]))
+        // A run from the build folder names no repository; the sheet then has nowhere to post.
+        #expect(AppInfo.issueRepository(in: [:]) == nil)
+    }
+
+    @Test func privateIssuesAreNeverCalledPublic() {
+        #expect(AppInfo.issuesArePrivate(in: ["MacbakIssuesPrivate": true]))
+        let words = IssueWording.membersOnly
+        for text in [words.eyebrow, words.form, words.attachments, words.settings] {
+            #expect(!text.contains("공개"))
+            #expect(!text.contains("누구나"))
+            #expect(!text.isEmpty)
+        }
+    }
+
+    /// Word for word what the app said before editions.
+    @Test func publicIssueWordingIsUnchanged() {
+        let words = IssueWording.current
+        #expect(words.eyebrow == "GitHub 공개 이슈")
+        #expect(words.form == "누구나 볼 수 있는 글입니다. 회사 이름과 개인 경로, 파일 이름은 빼고 쓰면 됩니다.")
+        #expect(words.attachments == "이미지와 동영상은 각각 10 MB까지 올릴 수 있습니다(PNG, JPG, GIF, SVG, MP4, MOV, WebM). 끌어 놓거나 ⌘V로 붙여도 됩니다. 첨부도 공개되니 회사 이름과 경로, 알림이 찍히지 않았는지 한 번 보면 좋습니다. 브라우저에서 이어 쓰면 파일은 직접 끌어 놓아야 합니다.")
+        #expect(words.settings == "GitHub 공개 이슈로 올립니다. 창을 열면 이 Mac의 gh가 GitHub에 로그인한 계정을 묻고 로그인과 올리기도 GitHub에 접속합니다. gh의 사용 통계 전송은 끄고 부릅니다. 동영상 기록에만 화면 기록 권한을 씁니다.")
     }
 
     // MARK: Draft

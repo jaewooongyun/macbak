@@ -278,8 +278,22 @@ final class ReleaseNews {
 /// Facts about this build that build-app.sh writes into Info.plist.
 enum AppInfo {
     /// `owner/repo` on GitHub; a run from the build folder reads `MACBAK_REPOSITORY`.
-    static var repository: String? {
-        ProcessInfo.processInfo.environment["MACBAK_REPOSITORY"] ?? Bundle.main.infoDictionary?["MacbakRepository"] as? String
+    static func repository(in info: [String: Any]? = Bundle.main.infoDictionary) -> String? {
+        ProcessInfo.processInfo.environment["MACBAK_REPOSITORY"] ?? info?["MacbakRepository"] as? String
+    }
+
+    static func releasesURL(in info: [String: Any]? = Bundle.main.infoDictionary) -> URL? {
+        repository(in: info).flatMap { URL(string: "https://github.com/\($0)/releases") }
+    }
+
+    /// Where problem reports go: an edition (scripts/edition.sh) names its own repository, any other build uses the one above.
+    static func issueRepository(in info: [String: Any]? = Bundle.main.infoDictionary) -> String? {
+        info?["MacbakIssues"] as? String ?? repository(in: info)
+    }
+
+    /// Whether only the repository's members can read those reports.
+    static func issuesArePrivate(in info: [String: Any]? = Bundle.main.infoDictionary) -> Bool {
+        info?["MacbakIssuesPrivate"] as? Bool ?? false
     }
 
     /// The day this app was built, as the news sheet shows it ("2026년 12월 17일"); nil for a run from the build folder.

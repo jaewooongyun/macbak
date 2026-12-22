@@ -209,6 +209,38 @@ final class IssueDraft {
     }
 }
 
+// MARK: - Wording
+
+/// The words that say who can read a report: one that goes to a private repository must not be called public.
+struct IssueWording {
+    let eyebrow: String
+    let form: String
+    let attachments: String
+    let settings: String
+
+    static var current: IssueWording { AppInfo.issuesArePrivate() ? membersOnly : everyone }
+
+    static let everyone = IssueWording(
+        eyebrow: "GitHub 공개 이슈",
+        form: "누구나 볼 수 있는 글입니다. 회사 이름과 개인 경로, 파일 이름은 빼고 쓰면 됩니다.",
+        attachments: attachments("첨부도 공개되니 회사 이름과 경로, 알림이 찍히지 않았는지 한 번 보면 좋습니다."),
+        settings: settings("GitHub 공개 이슈로 올립니다."))
+
+    static let membersOnly = IssueWording(
+        eyebrow: "GitHub 이슈",
+        form: "저장소를 볼 수 있는 사람만 읽는 글입니다. 비밀번호와 토큰은 빼고 쓰면 됩니다.",
+        attachments: attachments("첨부도 저장소를 볼 수 있는 사람이 모두 보니 비밀번호나 토큰, 알림이 찍히지 않았는지 한 번 보면 좋습니다."),
+        settings: settings("GitHub 이슈로 올립니다. 저장소를 볼 수 있는 사람만 읽습니다."))
+
+    private static func attachments(_ readers: String) -> String {
+        "이미지와 동영상은 각각 10 MB까지 올릴 수 있습니다(PNG, JPG, GIF, SVG, MP4, MOV, WebM). 끌어 놓거나 ⌘V로 붙여도 됩니다. \(readers) 브라우저에서 이어 쓰면 파일은 직접 끌어 놓아야 합니다."
+    }
+
+    private static func settings(_ readers: String) -> String {
+        "\(readers) 창을 열면 이 Mac의 gh가 GitHub에 로그인한 계정을 묻고 로그인과 올리기도 GitHub에 접속합니다. gh의 사용 통계 전송은 끄고 부릅니다. 동영상 기록에만 화면 기록 권한을 씁니다."
+    }
+}
+
 // MARK: - System line
 
 enum SystemInfo {
@@ -284,7 +316,7 @@ struct GitHubCLI: Sendable {
     /// Always with the host, so `GH_HOST` or a gh default could not point it elsewhere.
     var repositoryArgument: String { "github.com/\(repository)" }
 
-    private func run(_ arguments: [String], timeout: Duration, input: Data? = nil) -> Command.Output? {
+    func run(_ arguments: [String], timeout: Duration, input: Data? = nil) -> Command.Output? {
         Command.run(path, arguments, timeout: timeout, environment: Self.environment(from: inherited), inheritsEnvironment: false,
                     maxBytes: 1_000_000, input: input)
     }
@@ -360,7 +392,8 @@ struct GitHubCLI: Sendable {
 
     static func issueURL(in text: String, repository: String) -> URL? {
         let prefix = NSRegularExpression.escapedPattern(for: "https://github.com/\(repository)/issues/")
-        guard let regex = try? NSRegularExpression(pattern: prefix + "[0-9]+"),
+        // GitHub answers with its own spelling of the owner and name, whatever the build's settings use.
+        guard let regex = try? NSRegularExpression(pattern: prefix + "[0-9]+", options: .caseInsensitive),
               let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
               let range = Range(match.range, in: text) else { return nil }
         return URL(string: String(text[range]))

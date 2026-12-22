@@ -365,7 +365,7 @@ struct HelpSettingsView: View {
         SettingsSection {
             HStack(spacing: 6) {
                 Text("문제 보고")
-                InfoButton(text: "GitHub 공개 이슈로 올립니다. 창을 열면 이 Mac의 gh가 GitHub에 로그인한 계정을 묻고 로그인과 올리기도 GitHub에 접속합니다. gh의 사용 통계 전송은 끄고 부릅니다. 동영상 기록에만 화면 기록 권한을 씁니다.")
+                InfoButton(text: IssueWording.current.settings)
                 Spacer(minLength: 8)
                 Button("보고하기…") { MainWindow.showSheet(.report, navigation: navigation) }
             }

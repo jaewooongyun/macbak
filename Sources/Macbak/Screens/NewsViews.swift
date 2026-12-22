@@ -305,7 +305,7 @@ struct NewsSheet: View {
                 NewsFlow(items: items, open: open)
             }
             HStack {
-                if let releases = AppInfo.repository.flatMap({ URL(string: "https://github.com/\($0)/releases") }) {
+                if let releases = AppInfo.releasesURL() {
                     Link(destination: releases) {
                         HStack(spacing: 3) {
                             Text("지난 업데이트 소식")
