@@ -1,20 +1,21 @@
 #!/bin/bash
 # Builds a release binary and wraps it in $MACBAK_DIST/Macbak.app (default dist/, Apple silicon, macOS 14 or later).
-# Signs with the release certificate (the keychain identity whose SHA-1 is RELEASE_CERT) when this Mac has it, so every
-# build is the same app to macOS permissions and to the updater. Only that certificate turns the update feed on: a build
-# from source on another Mac, even with a certificate of the same name or one picked with MACBAK_SIGN_IDENTITY, carries
-# no feed and never replaces itself with a build signed by someone else.
+# scripts/edition.sh says which build it is: the public one, or an organization's with its own name and settings.
+# Signs with the release certificate (the keychain identity whose SHA-1 is CERT there) when this Mac has it, so every
+# build is the same app to macOS permissions and to the updater. Only that certificate turns updates on: a build from
+# source on another Mac, even with a certificate of the same name or one picked with MACBAK_SIGN_IDENTITY, carries no
+# update setting and never replaces itself with a build signed by someone else.
 set -euo pipefail
 VERSION=0.11.2
 BUILD=18
-RELEASE_CERT=34627E82A5ACE2A75F3906068089D4FAE3CECAF4
-FEED_URL="https://github.com/jaewooongyun/macbak/releases/latest/download/appcast.xml"
 PUBLIC_ED_KEY="aLuGd26ThurOLARwj0nkGsPfLG790uqfk+WnGg06y6Y="
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+source scripts/edition.sh
+FEED_URL="https://github.com/$REPOSITORY/releases/latest/download/appcast.xml"
 
 DIST="${MACBAK_DIST:-$ROOT/dist}"
-APP="$DIST/Macbak.app"
+APP="$DIST/$APP_NAME.app"
 # Replacing the bundle under a running copy can crash it.
 if pgrep -f "^$APP/Contents/MacOS/Macbak( |$)" >/dev/null; then
     echo "Macbak is running from $APP. Quit it, or build elsewhere with MACBAK_DIST=<folder>." >&2
@@ -73,10 +74,17 @@ PLIST
 pb() { /usr/libexec/PlistBuddy -c "$1" "$PLIST"; }
 pb "Add :CFBundleShortVersionString string $VERSION"
 pb "Add :CFBundleVersion string $BUILD"
-# The repository the app links to (release notes, issues) comes from the feed address, so it is written once.
-REPOSITORY="$(sed -E 's#^https://github.com/([^/]+/[^/]+)/.*#\1#' <<<"$FEED_URL")"
+# The repository the app links to: release notes, and issues unless an edition names another.
 pb "Add :MacbakRepository string $REPOSITORY"
 pb "Add :MacbakBuildDate string $(date +%Y-%m-%d)"
+if [ -n "$EDITION" ]; then
+    pb "Set :CFBundleIdentifier $BUNDLE_ID"
+    pb "Set :CFBundleName $APP_NAME"
+    pb "Set :CFBundleDisplayName $APP_NAME"
+    pb "Add :MacbakIssues string $ISSUES"
+    pb "Add :MacbakIssuesPrivate bool true"
+    pb "Add :MacbakManagedList string $(basename "$MANAGED_LIST")"
+fi
 
 # The icon, from the Icon Composer file. Assets.car holds the layered icon macOS 26 draws and flat images up to 1024 px
 # for macOS 14 and 15 (CFBundleIconName); AppIcon.icns, at most 256 px, is for whatever reads only CFBundleIconFile.
@@ -89,10 +97,12 @@ rm -f "$ICON_PLIST"
 # actool exits 0 even when it compiles nothing, as for a missing or broken icon file.
 [ -f "$RES/Assets.car" ] && [ -f "$RES/AppIcon.icns" ] || { echo "actool did not compile Resources/AppIcon.icon" >&2; exit 1; }
 
-SIGN_ID="${MACBAK_SIGN_IDENTITY:-$RELEASE_CERT}"
+SIGN_ID="${MACBAK_SIGN_IDENTITY:-$CERT}"
 if security find-identity -p codesigning | grep -F -e "$SIGN_ID" >/dev/null; then
-    if [ "$SIGN_ID" != "$RELEASE_CERT" ]; then
+    if [ "$SIGN_ID" != "$CERT" ]; then
         echo "warning: signed with \"$SIGN_ID\", not the release certificate, so this build does not check for updates." >&2
+    elif [ -n "$EDITION" ]; then
+        pb "Add :MacbakUpdate string $UPDATE"
     elif [ -n "$PUBLIC_ED_KEY" ]; then
         pb "Add :SUFeedURL string $FEED_URL"
         pb "Add :SUPublicEDKey string $PUBLIC_ED_KEY"
@@ -112,6 +122,11 @@ fi
 # Every version's notes, so the app can show the ones skipped by an update as well as its own.
 mkdir -p "$RES/ReleaseNotes"
 cp ReleaseNotes/v*.md "$RES/ReleaseNotes/"
+if [ -n "$EDITION" ]; then
+    cp "$MANAGED_LIST" "$RES/"
+    # The updater runs this copy, which is sealed by the app's signature.
+    cp tools/install.sh "$RES/"
+fi
 
 # Debug symbols carry the build machine's source and object paths; the app does not need them.
 strip -S -x "$APP/Contents/MacOS/Macbak"
@@ -124,4 +139,10 @@ for code in "$FW/Versions/B/Autoupdate" "$FW/Versions/B/Updater.app" "$FW"; do
     codesign --force --options runtime --sign "$SIGN_ID" "$code"
 done
 codesign --force --options runtime --entitlements "$ROOT/Resources/Macbak.entitlements" --sign "$SIGN_ID" "$APP"
+# A list the app cannot read makes it protect everything, so such a build is of no use: stop here instead.
+if [ -n "$EDITION" ] && ! "$APP/Contents/MacOS/Macbak" --check-managed-list; then
+    rm -rf "$APP"
+    echo "edition: the app cannot use $MANAGED_LIST" >&2
+    exit 1
+fi
 echo "Built: $APP"

@@ -1,0 +1,4 @@
+# An organization puts its settings here (scripts/edition.sh says which) and commits them in its own private repository
+# with `git add -f`. Nothing else in this folder is ever added by mistake.
+*
+!.gitignore
