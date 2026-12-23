@@ -206,7 +206,7 @@ case_reject_running() {
 case_reject_other_bundle_id() {
     serve good 5.0
     place "" ""; make_app "$APP" 1 1.0 com.example.other "$CERT"; BEFORE="$(print_of "$APP")"
-    install_first; refused "다른 앱이 있습니다"
+    install_first; refused "다른 곳에서 받은 앱이 있습니다"
     expect "an app was opened" unopened
 }
 case_reject_unwritable_folder() {

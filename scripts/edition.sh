@@ -7,7 +7,8 @@
 #
 #   BUNDLE_ID     the app's identifier, other than the public build's, so the two keep apart settings and permissions
 #   APP_NAME      the app's folder and display name, in ASCII letters, digits, spaces and hyphens; the program inside
-#                 and the DMG stay "Macbak"
+#                 and the DMG stay "Macbak". The public build's name is allowed: then a Mac holds one of the two, and
+#                 install.sh asks for the public one to be removed first
 #   UPDATE        gh: the app asks GitHub's own CLI for new releases, so a private repository works with each person's login
 #   REPOSITORY    owner/name on github.com that holds this source and its releases
 #   ISSUES        owner/name on github.com where problem reports go; both repositories must be private to release
@@ -38,7 +39,7 @@ edition_value_ok() {
     case "$1" in
         # The public build's identifier would mix its settings, permissions and updates with this one's.
         BUNDLE_ID) [[ "$2" =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]] && [ "$2" != local.roomloop.native ] ;;
-        APP_NAME) [[ "$2" =~ ^[A-Za-z0-9]([A-Za-z0-9\ -]*[A-Za-z0-9])?$ ]] && [ "$(tr 'A-Z' 'a-z' <<<"$2")" != macbak ] ;;
+        APP_NAME) [[ "$2" =~ ^[A-Za-z0-9]([A-Za-z0-9\ -]*[A-Za-z0-9])?$ ]] ;;
         UPDATE) [ "$2" = gh ] ;;
         REPOSITORY | ISSUES) repository_ok "$2" ;;
         MANAGED_LIST) [[ "$2" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*\.json$ ]] && [ -f "$3/$2" ] ;;

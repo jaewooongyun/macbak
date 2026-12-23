@@ -153,7 +153,7 @@ check_new() {
 check_place() {
     [ -e "$1" ] || [ -L "$1" ] || return 0
     [ -d "$1" ] && [ ! -L "$1" ] || { REASON="$1 자리에 앱이 아닌 것이 있습니다."; return 1; }
-    [ "$(plist "$1" CFBundleIdentifier)" = "$BUNDLE_ID" ] || { REASON="$1 자리에 다른 앱이 있습니다. 그 앱을 옮긴 뒤 다시 실행하십시오."; return 1; }
+    [ "$(plist "$1" CFBundleIdentifier)" = "$BUNDLE_ID" ] || { REASON="$1 자리에 다른 곳에서 받은 앱이 있습니다. 그 앱을 종료하고 지운 뒤 다시 실행하십시오."; return 1; }
     ! is_running "$1" || { REASON="$(basename "$1" .app)이 실행 중입니다. 종료한 뒤 다시 실행하십시오."; return 1; }
 }
 
