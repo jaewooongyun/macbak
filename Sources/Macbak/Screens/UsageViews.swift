@@ -22,11 +22,12 @@ extension UsageWindow {
         return text + " 뒤 리셋"
     }
 
-    /// "1:40" or "3일": the time to reset, short enough for the menu bar.
-    func compactReset(now: Date = .now) -> String? {
-        guard let resetsAt, resetsAt > now else { return nil }
+    /// What the menu bar shows: the share used, or "1:40", the time to reset, once a short window (5시간) is used up.
+    /// A longer limit keeps its percent: "4일" with no name beside it does not say what it counts.
+    func menuBarText(now: Date = .now) -> String {
+        guard isAtLimit, isShort, let resetsAt, resetsAt > now else { return used.percentText }
         let minutes = Int(resetsAt.timeIntervalSince(now) / 60)
-        return minutes >= 1440 ? "\(minutes / 1440)일" : String(format: "%d:%02d", minutes / 60, minutes % 60)
+        return String(format: "%d:%02d", minutes / 60, minutes % 60)
     }
 }
 
@@ -41,6 +42,13 @@ extension UsageAccount {
     /// "5시간 28%, 주간 41%", or the status: what VoiceOver reads for the account.
     var spokenSummary: String {
         windows.isEmpty ? statusText ?? "" : windows.map { "\($0.name) \($0.used.percentText)" }.joined(separator: ", ")
+    }
+
+    /// The menu bar's bubble, with a mark while any window of the account is near or at its limit, as the memory symbol
+    /// turns into a warning under pressure; a bare triangle would read the same as memory's.
+    var menuBarSymbol: String {
+        windows.contains(where: \.isAtLimit) ? "exclamationmark.bubble.fill"
+            : windows.contains(where: \.isNearLimit) ? "exclamationmark.bubble" : "bubble.left"
     }
 
     /// Numbers that may be behind: the last read failed, or a read is under way after a long gap.

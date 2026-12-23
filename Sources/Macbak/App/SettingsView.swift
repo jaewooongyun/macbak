@@ -221,12 +221,20 @@ struct MenuBarSettingsView: View {
             // Not one Toggle: disabling it would disable the button in its label too.
             HStack(spacing: 8) {
                 Label("AI 사용량", systemImage: "bubble.left")
+                InfoButton(text: Self.usageInfo)
                 Spacer(minLength: 8)
                 if noAccount {
                     Button("일반 칸 열기") { navigation.settingsTab = .general }
                         .help("일반 칸에서 AI 계정을 켜면 고를 수 있습니다")
                 }
                 Toggle("AI 사용량", isOn: $settings.content.ai).labelsHidden().toggleStyle(.switch).disabled(noAccount)
+            }
+            if settings.content.ai, usage.shown.count > 1 {
+                Picker("AI 계정", selection: Binding(get: { usage.menuBarAccount(settings.content.aiAccount)?.id },
+                                                   set: { settings.content.aiAccount = $0 })) {
+                    ForEach(usage.shown) { Text($0.name).tag(Optional($0.id)) }
+                }
+                .pickerStyle(.segmented)
             }
         }
         .disabled(!settings.isShown)
@@ -243,6 +251,12 @@ struct MenuBarSettingsView: View {
         }
         .opacity(settings.isShown ? 1 : 0.4)
     }
+
+    static let usageInfo = """
+        고른 계정의 5시간 한도를 쓴 비율입니다. 다 쓰면 '1:40'처럼 리셋까지 남은 시간으로 바뀝니다. 5시간 한도가 없는 GPT 계정은 그 계정의 한도를 보여 줍니다.
+
+        느낌표는 그 계정의 한도가 주간까지 하나라도 80% 이상 찼다는 뜻이고, 100%면 말풍선이 채워집니다. 다른 계정의 한도는 메뉴 막대를 누르면 나옵니다.
+        """
 
     private func item(_ title: String, _ symbol: String, _ isOn: Binding<Bool>) -> some View {
         Toggle(isOn: isOn) { Label(title, systemImage: symbol) }

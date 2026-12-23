@@ -17,7 +17,7 @@ struct UsageWindow: Equatable, Sendable {
 
     /// "5시간", "주간", "한도".
     var name: String { UsageParser.name(minutes: minutes) }
-    /// A day or less, such as 5시간: the window the menu bar shows while no window is near its limit.
+    /// A day or less, such as 5시간: used up, it shows the time to its reset in the menu bar.
     var isShort: Bool { minutes.map { $0 <= 1_440 } ?? false }
     var isNearLimit: Bool { used >= 80 }
     var isAtLimit: Bool { used >= 100 }
@@ -407,16 +407,8 @@ final class AIUsage {
     }
     /// Whether the conversation logs of the accounts on are watched.
     var isWatching: Bool { watch != nil }
-    /// The menu bar's one number, the fullest of the first group that has one: windows at 80% or more, so a warning
-    /// always names the window it is about; then short windows (5시간), so a limit of weeks does not hold the slot while
-    /// it fills; then each account's first window, for a GPT seat on its own.
-    var headline: (account: UsageAccount, window: UsageWindow)? {
-        typealias Pair = (account: UsageAccount, window: UsageWindow)
-        let all: [Pair] = shown.flatMap { account in account.windows.map { (account: account, window: $0) } }
-        let fullest = { (pairs: [Pair]) in pairs.max { $0.window.used < $1.window.used } }
-        return fullest(all.filter { $0.window.isNearLimit }) ?? fullest(all.filter { $0.window.isShort })
-            ?? fullest(shown.compactMap { account in account.main.map { (account: account, window: $0) } })
-    }
+    /// The one account the menu bar shows: the chosen one, or the first shown while none is chosen or that one is off.
+    func menuBarAccount(_ chosen: String?) -> UsageAccount? { shown.first { $0.id == chosen } ?? shown.first }
 
     func setOn(_ on: Bool, for id: String) {
         guard let index = accounts.firstIndex(where: { $0.id == id }) else { return }

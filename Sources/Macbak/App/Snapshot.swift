@@ -440,14 +440,20 @@ enum SnapshotRunner {
             ("AI 아이콘만", MenuBarContent(memory: false, disk: false, ai: true, value: false, graph: false)),
             ("메모리+AI 숫자", MenuBarContent(memory: true, disk: false, ai: true, value: true, graph: false)),
             (limitedRow, MenuBarContent(memory: false, disk: false, ai: true, value: true, graph: false)),
+            ("고른 계정 Claude", MenuBarContent(memory: true, disk: false, ai: true, aiAccount: "claude-code", value: true, graph: false)),
+            ("고른 계정 GPT", MenuBarContent(memory: true, disk: false, ai: true, aiAccount: "codex", value: true, graph: false)),
         ]
         /// Drawn from the second fixture: at the limit, and behind.
         private static let limitedRow = "AI 한도 · 오래됨"
+        /// 5시간 has room while the GPT seat's limit is used up: only the chosen account's number and warning show.
+        private let seatUsedUp = AIUsage.fixture(claude: [.windows([UsageWindow(minutes: 300, used: 28, resetsAt: .now + 6_000),
+                                                                    UsageWindow(minutes: 10_080, used: 41, resetsAt: .now + 266_000)])],
+                                                 codex: [.windows([UsageWindow(minutes: nil, used: 100, resetsAt: .now + 401_400)])])
 
         var body: some View {
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
                 ForEach(Self.cases, id: \.0) { title, content in
-                    let image = MenuBarGlyph.image(for: content, system: system, usage: title == Self.limitedRow ? limited : usage)
+                    let image = MenuBarGlyph.image(for: content, system: system, usage: title == Self.limitedRow ? limited : content.aiAccount == nil ? usage : seatUsedUp)
                     GridRow {
                         Text(title).font(.body)
                         strip(image, .light)

@@ -173,8 +173,13 @@ let claudeLike = #"""
     #expect(window(1, resetIn: 0).resetText(now: now) == nil)
     #expect(window(1).resetText(now: now) == nil)
 
-    #expect(window(100, resetIn: 100).compactReset(now: now) == "1:40")
-    #expect(window(100, resetIn: 1439).compactReset(now: now) == "23:59")
-    #expect(window(100, resetIn: 4320).compactReset(now: now) == "3일")
-    #expect(window(100, resetIn: -1).compactReset(now: now) == nil)
+    // The menu bar: the time to reset only once a short window is used up; a longer limit keeps its percent.
+    #expect(window(99, resetIn: 100).menuBarText(now: now) == "99%")
+    #expect(window(100, resetIn: 100).menuBarText(now: now) == "1:40")
+    #expect(window(100, resetIn: -1).menuBarText(now: now) == "100%")
+    #expect(window(100).menuBarText(now: now) == "100%")
+    #expect(UsageWindow(minutes: 1_440, used: 100, resetsAt: now + 83_100).menuBarText(now: now) == "23:05")
+    for minutes in [10_080, nil] {
+        #expect(UsageWindow(minutes: minutes, used: 100, resetsAt: now + 399_600).menuBarText(now: now) == "100%")
+    }
 }

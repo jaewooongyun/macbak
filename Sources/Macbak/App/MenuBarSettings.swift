@@ -9,9 +9,11 @@ struct MenuBarContent: Equatable {
     var cpu = false
     var memory = true
     var disk = false
-    /// The fullest AI usage window of the accounts turned on in Settings. Off by default: reading it starts each tool's
-    /// program, which asks its company's server.
+    /// The AI usage of one account turned on in Settings. Off by default: reading it starts each tool's program, which
+    /// asks its company's server.
     var ai = false
+    /// That account, as its tool's id; nil is the first one on.
+    var aiAccount: String?
     var value = true
     var graph = false
 }
@@ -43,6 +45,7 @@ final class MenuBarSettings {
             memory: flag(Keys.memory, base.memory),
             disk: flag(Keys.disk, base.disk),
             ai: flag(Keys.ai, base.ai),
+            aiAccount: defaults?.string(forKey: Keys.aiAccount),
             value: flag(Keys.value, base.value),
             graph: flag(Keys.graph, base.graph)
         )
@@ -55,6 +58,7 @@ final class MenuBarSettings {
         defaults.set(content.memory, forKey: Keys.memory)
         defaults.set(content.disk, forKey: Keys.disk)
         defaults.set(content.ai, forKey: Keys.ai)
+        defaults.set(content.aiAccount, forKey: Keys.aiAccount)
         defaults.set(content.value, forKey: Keys.value)
         defaults.set(content.graph, forKey: Keys.graph)
     }
@@ -66,6 +70,7 @@ final class MenuBarSettings {
         static let memory = "menuBar.memory"
         static let disk = "menuBar.disk"
         static let ai = "menuBar.ai"
+        static let aiAccount = "menuBar.aiAccount"
         static let value = "menuBar.value"
         static let graph = "menuBar.graph"
     }
@@ -79,10 +84,9 @@ enum MenuBarGlyph {
     static let graphSamples = 30
 
     static func image(for content: MenuBarContent, system: SystemMonitor, usage: AIUsage) -> NSImage {
-        let headline = content.ai ? usage.headline : nil
         let renderer = ImageRenderer(content: GlyphView(content: content, cpu: system.vitals?.cpu,
                                                         memory: system.memory, disk: system.disk, history: system.history,
-                                                        usage: headline?.window, usageFaded: headline?.account.isStale ?? false))
+                                                        usage: content.ai ? usage.menuBarAccount(content.aiAccount) : nil))
         // The item shows on every display's menu bar, so render for the sharpest one.
         renderer.scale = NSScreen.screens.map(\.backingScaleFactor).max() ?? 2
         let image = renderer.nsImage ?? NSImage(systemSymbolName: "waveform.path.ecg", accessibilityDescription: nil) ?? NSImage()
@@ -103,12 +107,15 @@ enum MenuBarGlyph {
         if content.disk, let disk {
             parts.append("디스크 \(disk.available.diskText) 사용 가능")
         }
-        if content.ai, let (account, window) = usage.headline {
-            var text = "\(account.name) \(window.name) \(window.used.percentText) 사용"
-            if window.isAtLimit { text += ", 한도 도달" + (window.resetText().map { ", \($0)" } ?? "") }
-            else if window.isNearLimit { text += ", 한도 가까움" }
-            if account.isStale { text += ", 오래된 값" }
-            parts.append(text)
+        if content.ai, let account = usage.menuBarAccount(content.aiAccount), let main = account.main {
+            // Then the windows the bubble's mark is about, since the number does not name them.
+            for window in [main] + account.windows.dropFirst().filter(\.isNearLimit) {
+                var text = "\(account.name) \(window.name) \(window.used.percentText) 사용"
+                if window.isNearLimit {
+                    text += (window.isAtLimit ? ", 한도 도달" : ", 한도 가까움") + (window.resetText().map { ", \($0)" } ?? "")
+                }
+                parts.append(account.isStale ? text + ", 오래된 값" : text)
+            }
         }
         return parts.isEmpty ? "Macbak" : "Macbak, " + parts.joined(separator: " · ")
     }
@@ -120,8 +127,7 @@ enum MenuBarGlyph {
         let memory: MemoryUsage?
         let disk: DiskUsage?
         let history: [MemorySample]
-        let usage: UsageWindow?
-        let usageFaded: Bool
+        let usage: UsageAccount?
 
         /// The system menu bar font (13pt on macOS 27), so the item matches neighbouring text items.
         private let font = Font(NSFont.menuBarFont(ofSize: 0) as CTFont).monospacedDigit()
@@ -131,8 +137,8 @@ enum MenuBarGlyph {
                 if content.cpu { cpuSegment }
                 if content.memory { memorySegment }
                 if content.disk { diskSegment }
-                if let usage { usageSegment(usage) }
-                if !content.cpu && !content.memory && !content.disk && usage == nil {
+                if let usage, let main = usage.main { usageSegment(usage, main) }
+                if !content.cpu && !content.memory && !content.disk && usage?.main == nil {
                     Image(systemName: "waveform.path.ecg")
                 }
             }
@@ -180,17 +186,15 @@ enum MenuBarGlyph {
             }
         }
 
-        /// The number, or at the limit the time until it resets. The bubble takes a warning mark near and at the limit,
-        /// as the memory symbol turns into a warning under pressure; a bare triangle would read the same as memory's.
-        private func usageSegment(_ window: UsageWindow) -> some View {
+        /// The account's shortest window (5시간), which a longer one near its limit never replaces: the bubble warns of it.
+        private func usageSegment(_ account: UsageAccount, _ main: UsageWindow) -> some View {
             HStack(spacing: 3) {
-                Image(systemName: window.isAtLimit ? "exclamationmark.bubble.fill"
-                      : window.isNearLimit ? "exclamationmark.bubble" : "bubble.left")
+                Image(systemName: account.menuBarSymbol)
                 if content.value {
-                    reserved("00%", window.isAtLimit ? window.compactReset() ?? window.used.percentText : window.used.percentText)
+                    reserved("00%", main.menuBarText())
                 }
             }
-            .opacity(usageFaded ? 0.45 : 1)
+            .opacity(account.isStale ? 0.45 : 1)
         }
 
         private var sparklineValues: [Double] {

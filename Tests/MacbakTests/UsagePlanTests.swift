@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import os
 import Testing
@@ -92,7 +93,7 @@ private func settle(_ usage: AIUsage) async {
     await settle(usage)
     #expect(fake.names.withLock { $0 } == ["Claude"])
     #expect(usage.shown.map(\.name) == ["Claude"])
-    #expect(usage.headline?.window.used == 42)
+    #expect(usage.menuBarAccount(nil)?.main?.used == 42)
 
     // Checked again right away: nothing is due, so nothing is read.
     usage.check()
@@ -171,7 +172,7 @@ private func settle(_ usage: AIUsage) async {
     usage.apply(.windows([UsageWindow(minutes: nil, used: 19, resetsAt: nil)]), to: "codex")
     await settle(usage)
     #expect(usage.accounts[1].windows.isEmpty)
-    #expect(usage.headline == nil)
+    #expect(usage.menuBarAccount(nil)?.main == nil)
 }
 
 @MainActor @Test func usageWatchesConversationLogsFromLaunch() throws {
@@ -192,35 +193,75 @@ private func settle(_ usage: AIUsage) async {
     #expect(usage.isWatching)
 }
 
-/// The menu bar's one number is the 5시간 window, even when the weekly one or a GPT seat's weeks-long limit is fuller; a
-/// window from 80% takes its place, with its own name and reset, so a warning never stands beside a number it is not
-/// about. A GPT seat on its own shows its one limit.
-@MainActor @Test func usageHeadlineIsTheMainWindowUnlessOneIsNearItsLimit() {
-    let calm = AIUsage.fixture(claude: [.windows([UsageWindow(minutes: 300, used: 28, resetsAt: nil),
-                                                  UsageWindow(minutes: 10_080, used: 41, resetsAt: nil)])],
-                               codex: [.windows([UsageWindow(minutes: nil, used: 24, resetsAt: nil)])])
-    #expect(calm.headline?.account.name == "Claude")
-    #expect(calm.headline?.window.name == "5시간")
-    #expect(calm.headline?.window.used == 28)
-    #expect(calm.shown.first?.spokenSummary == "5시간 28%, 주간 41%")
+/// The menu bar shows one account: the chosen one, whatever the other's limits, or the first one on. Its number stays the
+/// 5시간 window however full a longer one is; the bubble's mark and what VoiceOver reads tell of that.
+@MainActor @Test func usageMenuBarShowsTheChosenAccountOnly() {
+    let system = SystemMonitor()
+    func spoken(_ usage: AIUsage, _ account: String? = nil) -> String {
+        MenuBarGlyph.accessibilityText(for: MenuBarContent(memory: false, ai: true, aiAccount: account), system: system, usage: usage)
+    }
+    func short(_ used: Double) -> UsageWindow { UsageWindow(minutes: 300, used: used, resetsAt: nil) }
+    func week(_ used: Double) -> UsageWindow { UsageWindow(minutes: 10_080, used: used, resetsAt: nil) }
 
-    // Measured shape of 2026-12-08: the seat's limit, which resets in weeks, is fuller than the 5시간 window.
-    let seatFuller = AIUsage.fixture(claude: [.windows([UsageWindow(minutes: 300, used: 15, resetsAt: nil),
-                                                        UsageWindow(minutes: 10_080, used: 25, resetsAt: nil)])],
-                                     codex: [.windows([UsageWindow(minutes: nil, used: 60, resetsAt: nil)])])
-    #expect(seatFuller.headline?.account.name == "Claude")
-    #expect(seatFuller.headline?.window.name == "5시간")
-    #expect(seatFuller.headline?.window.used == 15)
+    // Seen on 2026-12-23: a used-up GPT seat put "4일" in the 5시간 number's place.
+    let seatUsedUp = AIUsage.fixture(claude: [.windows([short(28), week(41)])],
+                                     codex: [.windows([UsageWindow(minutes: nil, used: 100, resetsAt: .now + 401_400)])])
+    for chosen in [nil, "claude-code", "gone"] {
+        #expect(seatUsedUp.menuBarAccount(chosen)?.name == "Claude")
+        #expect(seatUsedUp.menuBarAccount(chosen)?.menuBarSymbol == "bubble.left")
+        #expect(spoken(seatUsedUp, chosen) == "Macbak, Claude 5시간 28% 사용")
+    }
+    #expect(seatUsedUp.menuBarAccount("codex")?.main?.menuBarText() == "100%")
+    #expect(seatUsedUp.menuBarAccount("codex")?.menuBarSymbol == "exclamationmark.bubble.fill")
+    #expect(spoken(seatUsedUp, "codex") == "Macbak, GPT 한도 100% 사용, 한도 도달, 4일 15시간 뒤 리셋")
 
-    let seatOnly = AIUsage.fixture(claude: [], codex: [.windows([UsageWindow(minutes: nil, used: 24, resetsAt: nil)])])
-    #expect(seatOnly.headline?.window.name == "한도")
-    #expect(seatOnly.headline?.window.used == 24)
+    // The chosen account turned off: the one still on. Not read yet: no number, never the other account's.
+    seatUsedUp.setOn(false, for: "claude-code")
+    #expect(seatUsedUp.menuBarAccount("claude-code")?.name == "GPT")
+    let signedOut = AIUsage.fixture(claude: [.signedOut], codex: [.windows([UsageWindow(minutes: nil, used: 60, resetsAt: nil)])])
+    #expect(signedOut.menuBarAccount(nil)?.name == "Claude" && signedOut.menuBarAccount(nil)?.main == nil)
+    #expect(spoken(signedOut) == "Macbak")
 
-    let week = Date.now + 266_000
-    let weekly = AIUsage.fixture(claude: [.windows([UsageWindow(minutes: 300, used: 12, resetsAt: nil),
-                                                    UsageWindow(minutes: 10_080, used: 91, resetsAt: week)])],
-                                 codex: [.windows([UsageWindow(minutes: nil, used: 60, resetsAt: nil)])])
-    #expect(weekly.headline?.window.name == "주간")
-    #expect(weekly.headline?.window.used == 91)
-    #expect(weekly.headline?.window.resetsAt == week)
+    // The account's own longer window: the number stays, the bubble warns, and VoiceOver names both.
+    let weekly = AIUsage.fixture(claude: [.windows([short(12), week(91)])], codex: [])
+    #expect(weekly.menuBarAccount(nil)?.main?.menuBarText() == "12%")
+    #expect(weekly.menuBarAccount(nil)?.menuBarSymbol == "exclamationmark.bubble")
+    #expect(spoken(weekly) == "Macbak, Claude 5시간 12% 사용 · Claude 주간 91% 사용, 한도 가까움")
+    let usedUp = AIUsage.fixture(claude: [.windows([short(100), week(41)])], codex: [])
+    #expect(usedUp.menuBarAccount(nil)?.menuBarSymbol == "exclamationmark.bubble.fill")
+    #expect(spoken(usedUp) == "Macbak, Claude 5시간 100% 사용, 한도 도달")
+}
+
+/// The chosen account is kept between launches; a Mac from before the choice has none.
+@MainActor @Test func usageMenuBarAccountIsKept() throws {
+    let suite = "macbak-tests-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let settings = MenuBarSettings(defaults: defaults)
+    #expect(settings.content.aiAccount == nil)
+    settings.content.aiAccount = "codex"
+    #expect(MenuBarSettings(defaults: defaults).content.aiAccount == "codex")
+}
+
+/// What is drawn follows the chosen account too: its number, and its fading alone.
+@MainActor @Test func usageMenuBarDrawsTheChosenAccount() throws {
+    let system = SystemMonitor()
+    let short = UsageReading.windows([UsageWindow(minutes: 300, used: 28, resetsAt: nil)])
+    let seat = UsageReading.windows([UsageWindow(minutes: nil, used: 100, resetsAt: nil)])
+    /// The drawing's summed opacity. Not its bytes: the edges of the same text differ slightly from one render to the next.
+    func ink(_ claude: [UsageReading], _ codex: [UsageReading], _ account: String) throws -> Double {
+        let image = MenuBarGlyph.image(for: MenuBarContent(memory: false, ai: true, aiAccount: account), system: system,
+                                       usage: AIUsage.fixture(claude: claude, codex: codex))
+        let pixels = try #require(image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
+        return (0..<pixels.pixelsHigh).reduce(0) { sum, y in
+            (0..<pixels.pixelsWide).reduce(sum) { $0 + Double(pixels.colorAt(x: $1, y: y)?.alphaComponent ?? 0) }
+        }
+    }
+    let claude = try ink([short], [seat], "claude-code")
+    #expect(try ink([short], [seat], "codex") > claude * 1.3)
+    #expect(try abs(ink([short], [seat, .unreadable], "claude-code") - claude) < claude * 0.01)
+    #expect(try ink([short, .unreadable], [seat], "claude-code") < claude * 0.6)
+
+    // The chosen account's program removed: the one still on.
+    #expect(AIUsage.fixture(claude: [short, .missing], codex: [seat]).menuBarAccount("claude-code")?.name == "GPT")
 }
