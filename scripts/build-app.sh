@@ -6,8 +6,8 @@
 # source on another Mac, even with a certificate of the same name or one picked with MACBAK_SIGN_IDENTITY, carries no
 # update setting and never replaces itself with a build signed by someone else.
 set -euo pipefail
-VERSION=0.11.3
-BUILD=19
+VERSION=0.11.4
+BUILD=20
 PUBLIC_ED_KEY="aLuGd26ThurOLARwj0nkGsPfLG790uqfk+WnGg06y6Y="
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
