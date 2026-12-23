@@ -38,11 +38,12 @@ scan_paths() {
     [ -z "$hits" ] || { printf 'release: local path, account name or private key in:\n%s\n' "$hits" >&2; return 1; }
 }
 
-# Any mail address other than GitHub's no-reply form and the public example and co-author addresses.
+# Any mail address other than GitHub's no-reply form and the public example and co-author addresses. git@github.com is
+# the login in every SSH address of GitHub, not somebody's mail.
 scan_mail() {
     local found
     found="$(grep -hoE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' "$@" 2>/dev/null \
-        | grep -vE '@users\.noreply\.github\.com$|^noreply@anthropic\.com$|@example\.(com|org)$' || true)"
+        | grep -vE '@users\.noreply\.github\.com$|^noreply@anthropic\.com$|^git@github\.com$|@example\.(com|org)$' || true)"
     [ -z "$found" ] || { echo "release: mail address outside the allowed forms ($(printf '%s\n' "$found" | wc -l | tr -d ' ') found)" >&2; return 1; }
 }
 
@@ -234,10 +235,12 @@ self_test() {
     expect fail scan_paths "$t/key.txt"
     expect fail scan_paths "$t/clean.txt" "$t/key.txt"
 
-    printf 'Author <1+someone@users.noreply.github.com>\nCo-Authored-By: Claude <noreply@anthropic.com>\nLibrary/CloudStorage/me@example.com\n' > "$t/ok-mail.txt"
+    printf 'git@github.com:owner/app.git\nAuthor <1+someone@users.noreply.github.com>\nCo-Authored-By: Claude <noreply@anthropic.com>\nLibrary/CloudStorage/me@example.com\n' > "$t/ok-mail.txt"
     printf 'Author <someone@%s.test>\n' corp > "$t/bad-mail.txt"
     expect pass scan_mail "$t/ok-mail.txt"
     expect fail scan_mail "$t/bad-mail.txt"
+    printf 'someone.git@%s.com\n' github > "$t/github-mail.txt"
+    expect fail scan_mail "$t/github-mail.txt"
     expect fail scan_mail "$t/ok-mail.txt" "$t/bad-mail.txt"
 
     printf '<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><item><sparkle:version>3</sparkle:version></item><item><sparkle:version>4</sparkle:version></item></channel></rss>\n' > "$t/feed.xml"
