@@ -220,6 +220,19 @@ private func quiet() async { try? await Task.sleep(for: .milliseconds(60)) }
         #expect(isDue(checked: -60, tried: -60))
     }
 
+    @Test(arguments: [(599, .narrow), (600, .wide(list: 232)), (789, .wide(list: 232)), (790, .wide(list: 272))] as [(CGFloat, UpdatesLayout)])
+    func changesLayoutAtItsWidths(width: CGFloat, layout: UpdatesLayout) {
+        #expect(UpdatesLayout.fitting(width) == layout)
+    }
+
+    @Test func shortensOnlyTheSidebarNames() {
+        #expect(Screen.sections.first { $0.title == "AI" }?.screens.map(\.sidebarTitle) == ["활동", "저장 공간", "업데이트"])
+        #expect(Screen.sections.first { $0.title == "AI" }?.screens.map(\.title) == ["AI 활동", "AI 저장 공간", "AI 업데이트"])
+        #expect([Screen.glance, .disk, .memory, .loop].allSatisfy { $0.sidebarTitle == $0.title })
+        // The glance screen stands above the sections; every other one is in them.
+        #expect(Set([.glance] + Screen.sections.flatMap(\.screens)) == Set(Screen.allCases))
+    }
+
     @Test func buildsAddressesFromTheVersion() {
         #expect(ReleaseTool.gptCLI.page(of: "0.180.0").absoluteString == "https://github.com/openai/codex/releases/tag/rust-v0.180.0")
         #expect(ReleaseTool.claudeCode.page(of: "2.1.358").absoluteString == "https://github.com/anthropics/claude-code/releases/tag/v2.1.358")

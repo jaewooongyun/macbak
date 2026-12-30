@@ -1,6 +1,18 @@
 import AppKit
 import SwiftUI
 
+/// What a view drew, noted by the view itself for a snapshot to check: a picture alone does not say which layout it took.
+@MainActor
+final class DrawnParts {
+    var layout = "none"
+    var rows = 0
+    var sections: Set<String> = []
+}
+
+extension EnvironmentValues {
+    @Entry var drawnParts: DrawnParts? = nil
+}
+
 /// Renders each screen offscreen in light and dark so layout and legibility can be checked without a display.
 /// - Note: High-contrast appearances render identically to light offscreen, so Increase Contrast is not covered here.
 @MainActor
@@ -60,6 +72,7 @@ enum SnapshotRunner {
 
         // No update card: these pictures show the screens as they are on any day.
         let news = ReleaseNews(fixture: nil, showsCard: false)
+        let releases = ToolReleases.sample(.ready)
         let looks: [(String, NSAppearance.Name)] = [("light", .aqua), ("dark", .darkAqua)]
         // Default size plus the window's minimum and a wide window, to check how layouts respond to width.
         let sizes: [(String, NSSize)] = [("", NSSize(width: 1180, height: 800)), ("-min", NSSize(width: 760, height: 560)), ("-wide", NSSize(width: 1680, height: 1000))]
@@ -68,13 +81,13 @@ enum SnapshotRunner {
             for screen in Screen.allCases {
                 for (suffix, size) in sizes where suffix.isEmpty || name == "light" {
                     let view = ContentView(selection: screen).environment(system).environment(loop).environment(ai).environment(usage).environment(aiStorage)
-                        .environment(cleanup).environment(CleanupRunner()).environment(AppNavigation()).environment(news)
+                        .environment(cleanup).environment(CleanupRunner()).environment(AppNavigation()).environment(news).environment(releases)
                     failures += render(view, size: size, look: look, to: outputDirectory.appendingPathComponent("\(screen.rawValue)-\(name)\(suffix).png"))
                 }
                 // The clean-up groups sit below the fold; a tall render shows all of them at once.
                 if screen == .disk {
                     let view = ContentView(selection: screen).environment(system).environment(loop).environment(ai).environment(usage).environment(aiStorage)
-                        .environment(cleanup).environment(CleanupRunner()).environment(AppNavigation()).environment(news)
+                        .environment(cleanup).environment(CleanupRunner()).environment(AppNavigation()).environment(news).environment(releases)
                     failures += render(view, size: NSSize(width: 1180, height: 3600), look: look, to: outputDirectory.appendingPathComponent("disk-\(name)-tall.png"))
                     // The narrowest window too, where the folded group's icons must still sit on the list rows' column.
                     if name == "light" {
@@ -86,7 +99,7 @@ enum SnapshotRunner {
             for (screen, suffix, size) in [(Screen.glance, "", NSSize(width: 1180, height: 800)), (.glance, "-min-tall", NSSize(width: 760, height: 1700)),
                                            (.aiActivity, "", NSSize(width: 1180, height: 800))] where suffix.isEmpty || name == "light" {
                 let view = ContentView(selection: screen).environment(system).environment(loop).environment(ai).environment(off).environment(aiStorage)
-                    .environment(cleanup).environment(CleanupRunner()).environment(AppNavigation()).environment(news)
+                    .environment(cleanup).environment(CleanupRunner()).environment(AppNavigation()).environment(news).environment(releases)
                 failures += render(view, size: size, look: look, to: outputDirectory.appendingPathComponent("\(screen.rawValue)-off-\(name)\(suffix).png"))
             }
             // .zero = size to fit, the way the real menu bar panel sizes itself (a fixed height hid a truncation bug).
@@ -103,7 +116,7 @@ enum SnapshotRunner {
                                    to: outputDirectory.appendingPathComponent("menubar-\(file)-\(name).png"))
                 let updates = AppNavigation()
                 updates.settingsTab = .updates
-                let pane = SettingsView().environment(updates).environment(news).environment(system).environment(MenuBarSettings(defaults: nil))
+                let pane = SettingsView().environment(updates).environment(news).environment(releases).environment(system).environment(MenuBarSettings(defaults: nil))
                     .environment(off).environment(AppUpdater.fixture(github)).environment(CleanupSettings(defaults: nil)).environment(cleanup)
                 failures += render(pane, size: .zero, look: look, to: outputDirectory.appendingPathComponent("settings-\(file)-\(name).png"))
             }
@@ -115,7 +128,7 @@ enum SnapshotRunner {
             }
             // Rendered from inside the built app, whose bundle would turn a real updater on; this one never starts.
             let updater = AppUpdater.disabled(reason: "미리 보기에서는 업데이트를 확인하지 않습니다.")
-            let settings = SettingsView().environment(AppNavigation()).environment(news).environment(system).environment(MenuBarSettings(defaults: nil)).environment(off).environment(updater)
+            let settings = SettingsView().environment(AppNavigation()).environment(news).environment(releases).environment(system).environment(MenuBarSettings(defaults: nil)).environment(off).environment(updater)
                 .environment(CleanupSettings(defaults: nil)).environment(cleanup)
             failures += render(settings, size: .zero, look: look, to: outputDirectory.appendingPathComponent("settings-\(name).png"))
             // Everything on: the widest menu bar item, whose preview once overflowed the settings window.
@@ -123,7 +136,7 @@ enum SnapshotRunner {
             everything.content = MenuBarContent(cpu: true, memory: true, disk: true, ai: true, value: true, graph: true)
             let menuBarPane = AppNavigation()
             menuBarPane.settingsTab = .menuBar
-            failures += render(SettingsView().environment(menuBarPane).environment(news).environment(system).environment(everything).environment(usage).environment(updater)
+            failures += render(SettingsView().environment(menuBarPane).environment(news).environment(releases).environment(system).environment(everything).environment(usage).environment(updater)
                 .environment(CleanupSettings(defaults: nil)).environment(cleanup), size: .zero, look: look,
                                to: outputDirectory.appendingPathComponent("settings-all-\(name).png"))
             // A clean-up part way, as the menu bar panel shows it, with its stop button.
@@ -171,6 +184,7 @@ enum SnapshotRunner {
         let loop = LoopScheduler(system: system, defaults: nil, cleans: false, scan: { (0, 0) })
         let ai = AIMonitor()
         let usage = AIUsage.fixture(claude: [], codex: [])
+        let releases = ToolReleases.sample(.ready)
         let cleanup = CleanupCoordinator(fixture: [:], explorer: CacheExplorer(fixture: .idle), spaceMap: .sample)
         let fixtures = FileManager.default.temporaryDirectory.appendingPathComponent("macbak-snapshot-\(UUID().uuidString)")
         var failures = 0
@@ -179,10 +193,12 @@ enum SnapshotRunner {
         // and that card's frame stays in `frames` (measured with the 0.11.1 notes at 420).
         final class Parts { var frames: [String: CGRect] = [:]; var foot: String? }
         for (name, look) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-            for (expected, height) in [("card", 800.0), ("card", 560), ("dot", 420)] where name == "light" || height == 560 {
+            // At the window's least height the length of the newest notes decides between the card and the dot.
+            for (expected, height) in [(["card"], 800.0), (["card"], 620), (["card", "dot"], 560), (["dot"], 420)] where name == "light" || height == 560 {
                 let parts = Parts()
                 let view = ContentView(selection: .glance).environment(system).environment(loop).environment(ai).environment(usage)
                     .environment(AIStorage()).environment(cleanup).environment(CleanupRunner()).environment(AppNavigation()).environment(news)
+                    .environment(releases)
                     .environment(\.sidebarFit) { name, frame in
                         parts.frames[name] = frame
                         if ["card", "dot", "plain"].contains(name) { parts.foot = name }
@@ -192,9 +208,24 @@ enum SnapshotRunner {
                 let kind = parts.foot ?? "none"
                 let rows = parts.frames["rows"], foot = parts.frames[kind], column = parts.frames["column"]
                 let fits = rows.flatMap { rows in foot.flatMap { foot in column.map { foot.minY >= rows.maxY - 0.5 && foot.maxY <= $0.height + 0.5 } } } ?? false
-                let ok = fits && kind == expected
+                let ok = fits && expected.contains(kind)
                 if !ok { failures += 1 }
                 print("sidebar-fit \(kind) \(ok ? "ok" : "FAIL") 760x\(Int(height)) \(name) rows-bottom=\(Int(rows?.maxY ?? -1)) foot=\(Int(foot?.minY ?? -1))-\(Int(foot?.maxY ?? -1)) column=\(Int(column?.height ?? -1))")
+            }
+
+            // The AI updates screen in each of its states, at the size its window would give it.
+            for scene in ToolReleases.Sample.allCases {
+                let drawn = DrawnParts()
+                // The version in use alone is drawn once in each layout.
+                let isNarrow = scene == .narrow || (scene == .latest && name == "dark")
+                let view = AIUpdatesScreen(isOpen: scene == .narrow).environment(ToolReleases.sample(scene))
+                    .environment(\.drawnParts, drawn)
+                    .frame(width: isNarrow ? 570 : 970, height: isNarrow ? 760 : 640)
+                    .background(Color(nsColor: .windowBackgroundColor))
+                let failed = render(view, size: .zero, look: look, to: outputDirectory.appendingPathComponent("ai-updates-\(scene.rawValue)-\(name).png"))
+                let ok = failed == 0 && drawn.layout == (isNarrow ? "narrow" : "wide") && (scene != .latest || drawn.rows == 1)
+                if !ok { failures += 1 }
+                print("ai-updates \(scene.rawValue) \(name) layout=\(drawn.layout) rows=\(drawn.rows) \(ok ? "ok" : "FAIL")")
             }
 
             // The news sheet: two columns with a skipped version, one column when narrow, a version that only fixed
@@ -277,7 +308,7 @@ enum SnapshotRunner {
             let navigation = AppNavigation()
             navigation.settingsTab = .menuBar
             var reading: (width: CGFloat, warns: Bool)?
-            let view = SettingsView().environment(navigation).environment(news).environment(system).environment(menuBar)
+            let view = SettingsView().environment(navigation).environment(news).environment(releases).environment(system).environment(menuBar)
                 .environment(accounts).environment(AppUpdater.disabled(reason: "")).environment(CleanupSettings(defaults: nil)).environment(cleanup)
                 .environment(\.glyphFit) { reading = ($0, $1) }
             failures += render(view, size: .zero, look: .aqua, to: outputDirectory.appendingPathComponent("settings-menuBar-glyph-\(expected)-light.png"))
@@ -295,8 +326,10 @@ enum SnapshotRunner {
                 let navigation = AppNavigation()
                 navigation.settingsTab = tab
                 let heights = Heights()
-                let view = SettingsView().environment(navigation).environment(news).environment(system).environment(MenuBarSettings(defaults: nil))
+                let drawn = DrawnParts()
+                let view = SettingsView().environment(navigation).environment(news).environment(releases).environment(system).environment(MenuBarSettings(defaults: nil))
                     .environment(usage).environment(updater).environment(CleanupSettings(defaults: nil)).environment(cleanup)
+                    .environment(\.drawnParts, drawn)
                     .environment(\.settingsFit) { reported, content, viewport in
                         guard reported == tab else { return }
                         if let content { heights.content = content }
@@ -306,6 +339,11 @@ enum SnapshotRunner {
                 let content = heights.content ?? 0, viewport = heights.viewport ?? 0
                 let ok = content > 0 && viewport > 0 && viewport <= SettingsView.size.height
                 if !ok { failures += 1 }
+                if tab == .general {
+                    let isThere = drawn.sections.contains("AI 업데이트")
+                    if !isThere { failures += 1 }
+                    print("settings-section general AI 업데이트 \(isThere ? "ok" : "FAIL")")
+                }
                 print("settings-fit \(ok ? "ok" : "FAIL") \(tab.rawValue) \(name) content=\(Int(content)) viewport=\(Int(viewport)) \(content > viewport ? "scrolls" : "fits")")
             }
         }

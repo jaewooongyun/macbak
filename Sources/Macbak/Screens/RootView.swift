@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum Screen: String, CaseIterable, Identifiable {
-    case glance, disk, memory, aiActivity, aiStorage, loop
+    case glance, disk, memory, aiActivity, aiStorage, aiUpdates, loop
 
     var id: Self { self }
 
@@ -12,7 +12,18 @@ enum Screen: String, CaseIterable, Identifiable {
         case .memory: "메모리"
         case .aiActivity: "AI 활동"
         case .aiStorage: "AI 저장 공간"
+        case .aiUpdates: "AI 업데이트"
         case .loop: "정기 정리"
+        }
+    }
+
+    /// The name in the sidebar, where the section above already says AI. Everywhere else, and for VoiceOver, it is `title`.
+    var sidebarTitle: String {
+        switch self {
+        case .aiActivity: "활동"
+        case .aiStorage: "저장 공간"
+        case .aiUpdates: "업데이트"
+        case .glance, .disk, .memory, .loop: title
         }
     }
 
@@ -23,6 +34,7 @@ enum Screen: String, CaseIterable, Identifiable {
         case .memory: "memorychip"
         case .aiActivity: "text.bubble"
         case .aiStorage: "archivebox"
+        case .aiUpdates: "arrow.up.circle"
         case .loop: "clock.arrow.circlepath"
         }
     }
@@ -36,6 +48,8 @@ enum Screen: String, CaseIterable, Identifiable {
         case .memory: .green
         case .aiActivity: .indigo
         case .aiStorage: .purple
+        // Between the other two: no system colour lies there.
+        case .aiUpdates: Color(red: 0.48, green: 0.36, blue: 0.94)
         case .loop: .teal
         }
     }
@@ -43,7 +57,7 @@ enum Screen: String, CaseIterable, Identifiable {
     /// Sidebar sections. The glance screen stands alone above them because it covers all of them.
     static let sections: [(title: String, screens: [Screen])] = [
         ("시스템", [.disk, .memory]),
-        ("AI", [.aiActivity, .aiStorage]),
+        ("AI", [.aiActivity, .aiStorage, .aiUpdates]),
         ("자동화", [.loop]),
     ]
 }
@@ -140,6 +154,7 @@ struct ContentView: View {
         case .memory: MemoryScreen()
         case .aiActivity: AIActivityScreen()
         case .aiStorage: AIStorageScreen()
+        case .aiUpdates: AIUpdatesScreen()
         case .loop: LoopScreen()
         }
     }
@@ -333,7 +348,7 @@ private struct LiquidSidebar: View {
     var body: some View {
         // No glass container here: one composites its glass above the rows' content and hid the selected title.
         // No ScrollView either: in the sidebar it drew its content one toolbar height (52pt) below where clicks landed,
-        // so every click picked the row above what it showed. Six rows always fit.
+        // so every click picked the row above what it showed. Seven rows always fit.
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
                 row(.glance)
@@ -492,7 +507,8 @@ private struct SidebarRow: View {
                 SidebarBadge(symbol: screen.symbol, tint: screen.tint, selected: selected, side: metrics.tile,
                              symbolSize: metrics.symbol)
                     .symbolEffect(.bounce, value: bounce)
-                Text(screen.title)
+                Text(screen.sidebarTitle)
+                    .accessibilityLabel(screen.title)
                     .font(metrics.font.weight(selected ? .semibold : .regular))
                     .foregroundStyle(.primary)
                 Spacer(minLength: 0)
@@ -547,11 +563,13 @@ private struct SidebarValue: View {
     @Environment(CleanupCoordinator.self) private var cleanup
     @Environment(AIStorage.self) private var storage
     @Environment(AIMonitor.self) private var ai
+    @Environment(ToolReleases.self) private var releases
     @Environment(LoopScheduler.self) private var loop
 
     var body: some View {
         if let text {
             Text(text).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                .accessibilityLabel(screen == .aiUpdates ? "새 버전 \(text)개" : text)
         }
     }
 
@@ -565,6 +583,8 @@ private struct SidebarValue: View {
         case .aiActivity:
             let running = ai.activity?.jobs.values.reduce(0) { $0 + $1.running } ?? 0
             return running > 0 ? "\(running)" : nil
+        case .aiUpdates:
+            return releases.newCount > 0 ? "\(releases.newCount)" : nil
         case .loop:
             return loop.enabled ? nil : "꺼짐"
         case .glance, .memory, .aiStorage:

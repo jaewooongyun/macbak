@@ -253,6 +253,7 @@ struct MacbakApp: App {
     @State private var cleanupSettings: CleanupSettings
     @State private var navigation: AppNavigation
     @State private var updater: AppUpdater
+    @State private var releases: ToolReleases
     @State private var news = ReleaseNews(bundle: .main, defaults: .standard)
     /// The issue being written; kept while the app runs, so closing the sheet loses nothing.
     @State private var issueDraft: IssueDraft
@@ -300,6 +301,10 @@ struct MacbakApp: App {
         loop.start()
         ai.start()
         usage.start()
+        // Asks nobody anything until its screen was opened once.
+        let releases = ToolReleases()
+        releases.start()
+        _releases = State(initialValue: releases)
         let updater = AppUpdater(bundle: .main)
         updater.github?.isCleaning = { runner.isBusy }
         updater.github?.isLoopRunning = { loop.isChecking }
@@ -337,6 +342,7 @@ struct MacbakApp: App {
                 .environment(navigation)
                 .environment(news)
                 .environment(issueDraft)
+                .environment(releases)
                 .frame(minWidth: 760, minHeight: 560)
         }
         .defaultSize(width: 1180, height: 800)
@@ -382,6 +388,7 @@ struct MacbakApp: App {
                 .environment(usage)
                 .environment(updater)
                 .environment(cleanupSettings)
+                .environment(releases)
                 .environment(cleanup)
         }
     }

@@ -138,6 +138,7 @@ struct SettingsSection<Content: View>: View {
     var title: String?
     var info: String?
     @ViewBuilder let content: Content
+    @Environment(\.drawnParts) private var drawn
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -155,12 +156,14 @@ struct SettingsSection<Content: View>: View {
                 .overlay(alignment: .bottom) { Divider() }
         }
         .padding(.bottom, 22)
+        .onAppear { if let title { drawn?.sections.insert(title) } }
     }
 }
 
-/// Settings that are not about one screen: the AI accounts whose usage Macbak reads.
+/// Settings that are not about one screen: the AI accounts whose usage Macbak reads, and the digests of new versions.
 struct GeneralSettingsView: View {
     @Environment(AIUsage.self) private var usage
+    @Environment(ToolReleases.self) private var releases
 
     var body: some View {
         SettingsSection(title: "AI 사용량", info: Self.usageInfo) {
@@ -175,7 +178,35 @@ struct GeneralSettingsView: View {
                 .disabled(!account.isOn && UsageReader.installed(account.source).isEmpty)
             }
         }
+        SettingsSection(title: Screen.aiUpdates.title, info: Self.updatesInfo) {
+            Toggle(isOn: Binding(get: { releases.isOn }, set: { releases.setOn($0) })) {
+                HStack(spacing: 8) {
+                    Text("새 버전을 한국어로 요약")
+                    Spacer(minLength: 8)
+                    if let status = updatesStatus { Text(status).foregroundStyle(.secondary) }
+                }
+            }
+        }
     }
+
+    /// Only what the screen has already found out; Settings asks no program itself.
+    private var updatesStatus: String? {
+        switch releases.connection {
+        case .missing: "Claude Code가 설치되지 않음"
+        case .signedOut: "로그인 필요"
+        case .notSubscription: "Claude 구독 로그인 필요"
+        case .unknown, .ready: nil
+        }
+    }
+
+    static let updatesInfo = """
+        AI 업데이트 화면을 보는 동안 이 Mac의 Claude Code가 공개된 변경 기록을 읽고 핵심을 한국어로 요약합니다. \
+        버전마다 한 번, 사용자의 Claude 한도를 조금 씁니다. 자동으로는 도구마다 최신 다섯 버전까지만 요약하고, 그 밖의 버전은 고를 때 요약합니다.
+
+        Claude 구독으로 로그인했을 때만 요약합니다. 쓴 만큼 요금을 내는 API 키로는 요약하지 않습니다.
+
+        끄면 새로 요약하지 않습니다. 이미 만든 요약은 그대로 볼 수 있습니다. 화면을 한 번 연 뒤에는 꺼 두어도 하루에 한 번 GitHub에서 새 버전이 있는지 확인합니다.
+        """
 
     private func usageStatus(_ account: UsageAccount) -> String? {
         guard account.isOn else { return UsageReader.installed(account.source).isEmpty ? "설치되지 않음" : nil }

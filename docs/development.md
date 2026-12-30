@@ -66,7 +66,7 @@ AI 저장 공간을 처음 열면 폴더 검사가 약 20초 돌며 그동안 �
 
 ## 검증
 
-**렌더:** `--snapshot`이 화면 6개를 라이트·다크로, 라이트는 최소(760×560)·넓은(1680×1000) 창으로도 그립니다. 디스크 화면은 정리 묶음이 모두 보이도록 긴 창(1180×3600)으로도 그립니다(`disk-*-tall.png`). 예시 행에는 세 묶음, 접힌 보호 묶음, 기기 AI 표지, 도구 명령, 탐지 중 카드가 모두 들어 있습니다. 화면 밖 렌더에서는 Liquid Glass와 반투명 효과가 그려지지 않으므로(막대가 투명하게 찍힘), 유리는 실제 창 캡처로 확인합니다. 고대비 외형도 화면 밖에서는 검사할 수 없습니다.
+**렌더:** `--snapshot`이 화면 7개를 라이트·다크로, 라이트는 최소(760×560)·넓은(1680×1000) 창으로도 그립니다. 디스크 화면은 정리 묶음이 모두 보이도록 긴 창(1180×3600)으로도 그립니다(`disk-*-tall.png`). 예시 행에는 세 묶음, 접힌 보호 묶음, 기기 AI 표지, 도구 명령, 탐지 중 카드가 모두 들어 있습니다. 화면 밖 렌더에서는 Liquid Glass와 반투명 효과가 그려지지 않으므로(막대가 투명하게 찍힘), 유리는 실제 창 캡처로 확인합니다. 고대비 외형도 화면 밖에서는 검사할 수 없습니다.
 
 **즉시 정리 범위 확대 뒤 실제 검사 (2026-11-04 오후, 같은 `--scan-report`, 시뮬레이터를 뺀 최종본):** 65.5초. 즉시 정리 23줄 101 GB(Xcode 빌드 캐시 19줄 94.4 GB 가운데 작업 공간 기록이 없는 것 13줄, 기기 지원 파일 1줄 7 GB, 컴퓨터 사용 도구 임시 스크린숏 90 MB, 나머지 2줄은 1~2 MB). 확대 전에는 3줄 94 MB였습니다. 대시보드에서만 미리 체크되는 줄은 3개 2.2 GB로, 조용한 시뮬레이터 1대(1.8 GB)와 macOS 배경화면 동영상(482 MB), `vscode-ripgrep`입니다. 고를 수 있는 줄의 금지 경로 0건, 실행기가 거부할 줄 0개. 열린 파일이 있는 워크트리 하나는 "진행 중인 작업이 사용하고 있습니다"로 남았습니다.
 
@@ -151,7 +151,7 @@ AI 저장 공간을 처음 열면 폴더 검사가 약 20초 돌며 그동안 �
 앱은 이 절을 읽지 않습니다.
 ```
 
-- 화면 이름은 사이드바 이름(한눈에 · 디스크 · 메모리 · AI 활동 · AI 저장 공간 · 정기 정리)이나 `설정`입니다. 기능 절은 `고친 것` · `그 밖에` · `설치` 앞에 두고 예약 절은 이 순서로 씁니다.
+- 화면 이름은 창 제목(한눈에 · 디스크 · 메모리 · AI 활동 · AI 저장 공간 · AI 업데이트 · 정기 정리)이나 `설정`입니다. 사이드바의 AI 묶음에서는 짧은 이름(활동 · 저장 공간 · 업데이트)을 쓰지만 노트에는 창 제목을 적습니다. 기능 절은 `고친 것` · `그 밖에` · `설치` 앞에 두고 예약 절은 이 순서로 씁니다.
 - `<!-- … -->` 주석은 화면의 아이콘 이름입니다. appcast 사본에서는 `release.sh`가 지우고 GitHub 본문은 GitHub이 숨깁니다.
 - 틀 검사: `swift build` 뒤 `DYLD_FRAMEWORK_PATH=$PWD/.build/debug .build/debug/Macbak --check-release-notes ReleaseNotes/v<버전>.md`. 어긋난 곳을 한 줄씩 출력하고 1로 끝납니다. 개발 실행에서 노트를 보려면 `MACBAK_RELEASE_NOTES_DIR=$PWD/ReleaseNotes`를 줍니다.
 
@@ -169,9 +169,9 @@ Sources/Macbak/
   App/       진입점과 창(MacbakApp), 메뉴 막대, 설정, 업데이터(Updater · 판은 GitHubUpdate), --snapshot 렌더러, --scan-report
   Cleanup/   재료(lsof·트리 워크·식별자) · 경로 가드 · 분류 규칙(CacheRules) · 대상 모델 · 스캐너(Xcode·앱 캐시·기기·개발 도구와 기타) · 코디네이터 · 실행기와 기록
   System/    디스크·메모리·CPU·GPU 조회(SystemMonitor), 판정 규칙(Evidence·evaluate), 시뮬레이터 메모리(SimulatorMemory), 정기 정리 예약
-  AI/        도구 카탈로그(AICatalog) · 프로세스 분류 · 세션·작업 판독 · 감시기 · 저장 공간 스캐너 · 기기 AI 탐색(CacheExplorer)
+  AI/        도구 카탈로그(AICatalog) · 프로세스 분류 · 세션·작업 판독 · 감시기 · 저장 공간 스캐너 · 기기 AI 탐색(CacheExplorer) · 도구의 새 버전과 요약(ToolReleases · ReleaseDigest)
   UI/        토큰과 의미 색(Theme) · 카드·타일·AdaptiveGrid·유리(Containers) · 게이지·막대(Visuals) · 활동 링(ActivityRings·Vitals) · 진행 패널(RunPanel) · 탐지 카드·AI 표지·명령 칩(ExploreViews)
-  Screens/   사이드바와 화면 전환(RootView), 화면 6개, 정리 목록(CleanupBoard)
+  Screens/   사이드바와 화면 전환(RootView), 화면 7개, 정리 목록(CleanupBoard)
 Tests/MacbakTests/   안전 게이트 · 실행기 · 기업 보안 제외 · 시뮬레이터 판정 · 판정 규칙 · 분류 규칙(Python 대조 675행) · 기기 AI 판정 · AI 분류와 기록 집계 · 활동 링 · 예약 계산
 scripts/build-app.sh  릴리스 빌드와 앱 번들 만들기(Sparkle 넣기 · 서명)
 scripts/release.sh    릴리스 준비(빌드 번호 · appcast · 공개 전 검사 · 게시 명령 출력)
