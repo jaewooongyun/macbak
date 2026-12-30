@@ -32,11 +32,14 @@ enum Command {
     ///     command at all (gh's token and host variables).
     ///   - maxBytes: output past this ends the process and answers nil, so a huge listing cannot fill memory.
     ///   - input: written to the command's standard input, then closed; for what must not show in its arguments.
+    ///   - directory: the folder the command starts in; nil keeps the app's own.
     static func run(_ executable: String, _ arguments: [String], timeout: Duration, environment: [String: String]? = nil,
-                    inheritsEnvironment: Bool = true, maxBytes: Int? = nil, input: Data? = nil) -> Output? {
+                    inheritsEnvironment: Bool = true, maxBytes: Int? = nil, input: Data? = nil,
+                    directory: String? = nil) -> Output? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
+        if let directory { process.currentDirectoryURL = URL(fileURLWithPath: directory) }
         if let environment {
             process.environment = inheritsEnvironment ? ProcessInfo.processInfo.environment.merging(environment) { $1 } : environment
         }
@@ -96,6 +99,14 @@ enum Command {
         // Exited, but a child it left may still hold the pipe: the output is only whole once it closes.
         guard read.wait(timeout: max(deadline, .now() + 1)) == .success, let data = output.withLock({ $0 }) else { return nil }
         return Output(status: process.terminationStatus, stdout: data)
+    }
+}
+
+/// Runs blocking work on a thread of its own. On the shared pool a few 90-second waits would hold every other reader up
+/// (see `Command.run`).
+func onOwnThread<Value: Sendable>(_ work: @escaping @Sendable () -> Value) async -> Value {
+    await withCheckedContinuation { continuation in
+        Thread { continuation.resume(returning: work()) }.start()
     }
 }
 

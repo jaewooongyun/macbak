@@ -65,7 +65,7 @@ enum UsageReader {
         let paths = installed(source, home: home)
         guard !paths.isEmpty else { return .missing }
         for path in paths {
-            guard let real = PathGuard.realPath(URL(fileURLWithPath: path)), verify(real, source.team) else { continue }
+            guard let real = verified(path, team: source.team, by: verify) else { continue }
             let (answer, timedOut) = exchange(real, source.dialect, home: home)
             if let answer { return source.dialect.parse(answer) }
             // One that ended without answering leaves it to the next; one that hung would most likely hang again, so the
@@ -73,6 +73,12 @@ enum UsageReader {
             if timedOut { break }
         }
         return .unreadable
+    }
+
+    /// The program's real path when the team signed it. Run that path, not `path`: a link changed after the check is then
+    /// not followed.
+    static func verified(_ path: String, team: String, by verify: (_ path: String, _ team: String) -> Bool) -> String? {
+        PathGuard.realPath(URL(fileURLWithPath: path)).flatMap { verify($0, team) ? $0 : nil }
     }
 
     /// The account's programs present on this Mac, in the catalog's order.
