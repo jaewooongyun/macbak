@@ -15,7 +15,8 @@
 - 메모리 지도로 메모리를 많이 쓰는 프로그램을 찾고 쓰지 않는 시뮬레이터와 앱을 끝냅니다. 브라우저는 큰 페이지만 끊거나 탭을 골라 닫습니다.
 - 캐시와 빌드 산출물, 시뮬레이터를 검사해 지워도 되는 것만 골라 정리합니다. 공간 지도로 디스크를 어디에 썼는지 봅니다.
 - Claude Code, GPT CLI 같은 AI 도구의 세션과 CPU, 저장 공간, 사용량 한도를 봅니다.
-- 메뉴 막대에서 상태를 보고 캐시를 바로 지우거나 정해진 시각마다 지웁니다.
+- Claude Code와 GPT CLI의 새 버전에서 바뀐 핵심을 한국어 카드로 봅니다. 요약은 켰을 때만 이 Mac의 Claude Code가 씁니다.
+- 메뉴 막대에서 상태를 보고 캐시를 바로 지우거나 정해진 시각마다 지웁니다. 아이콘에 마우스를 올리면 무엇을 뜻하는지 보여 줍니다.
 - 앱 안에서 업데이트를 받고 문제 보고로 GitHub 이슈를 올립니다.
 
 정리는 휴지통을 거치지 않아 되돌릴 수 없습니다. 그래서 지우기 전에 함께 사라지는 데이터를 보여 주고 쓰는 중이거나 확인할 수 없는 것은 지우지 않습니다. 기능마다 자세한 설명은 [기능 안내](docs/features.md)에 있습니다.
@@ -32,6 +33,15 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/menubar-dark.png">
     <img src="docs/screenshots/menubar-light.png" alt="메뉴 막대 패널. 세 겹 활동 링과 CPU·GPU·메모리 숫자, 메모리, 디스크, Claude 5시간·주간과 GPT 한도 사용량 막대, 즉시 정리의 바로 지우기 단추, 다음 정기 정리 시각과 Macbak 열기·설정·종료" width="270">
+  </picture>
+</p>
+
+메뉴 막대 아이콘에 마우스를 올리면 아이콘마다 이름과 뜻을 보여 줍니다. 올린 아이콘은 지금 상태도 한 문장으로 알려 줍니다. 그림은 네 항목을 모두 켠 모습이고 수치는 예시 데이터입니다.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/menubar-hint-dark.png">
+    <img src="docs/screenshots/menubar-hint-light.png" alt="메뉴 막대 설명 카드. CPU·메모리·디스크·Claude 아이콘에서 내려온 선이 이름과 뜻으로 이어지고 아래에 '995 GB 중 528 GB 남음'이라고 적힌 모습" width="400">
   </picture>
 </p>
 
@@ -56,6 +66,15 @@ AI 활동 화면은 도구별 CPU 사용량과 세션, 켠 계정의 사용량�
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ai-activity-dark.png">
     <img src="docs/screenshots/ai-activity-light.png" alt="AI 활동 화면. 제조사별 CPU 그래프와 5시간·주간 사용량을 담은 도구 카드" width="800">
+  </picture>
+</p>
+
+AI 업데이트 화면은 Claude Code와 GPT CLI의 새 버전에서 바뀐 핵심을 버전마다 카드 한 장으로 보여 줍니다. 요약을 켜면 이 Mac에 로그인된 Claude Code가 한국어로 씁니다. 그림의 버전과 요약은 예시 데이터입니다.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/ai-updates-dark.png">
+    <img src="docs/screenshots/ai-updates-light.png" alt="AI 업데이트 화면. 왼쪽에 GPT CLI 버전 목록, 오른쪽에 고른 버전에서 가장 크게 바뀐 것 하나와 다음으로 바뀐 것 둘을 적은 카드" width="800">
   </picture>
 </p>
 
