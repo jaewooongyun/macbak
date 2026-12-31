@@ -355,6 +355,16 @@ final class SystemMonitor {
         }
     }
 
+    /// For snapshots, which draw at once: these values in place of the first live ones, after a minute of rising memory.
+    static func fixture(cpu: Double, memory: MemoryUsage, disk: DiskUsage) -> SystemMonitor {
+        let system = SystemMonitor()
+        system.vitals = VitalSample(cpu: cpu, gpu: nil, memory: memory.pressureShare)
+        system.memory = memory
+        system.history = (0..<30).map { MemorySample(id: $0, used: memory.used / 30 * UInt64(21 + $0 / 3)) }
+        system.disk = disk
+        return system
+    }
+
     /// - Parameter isWindowShown: the app list feeds only the window, so it is not read while the window is off screen.
     /// - Parameter ages: the Settings ages, read on each refresh.
     init(interval: Duration = .seconds(2), pressureEvery: Int = 15, isWindowShown: @escaping @MainActor () -> Bool = { true }, processes: ProcessSources = ProcessSources(),

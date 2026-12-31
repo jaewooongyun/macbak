@@ -11,7 +11,11 @@ struct MenuBarLabel: View {
     var body: some View {
         Image(nsImage: MenuBarGlyph.image(for: settings.content, system: system, usage: usage))
             .accessibilityLabel(MenuBarGlyph.accessibilityText(for: settings.content, system: system, usage: usage))
-            .onAppear { if MainWindow.open == nil { MainWindow.open = openWindow } }
+            .onAppear {
+                if MainWindow.open == nil { MainWindow.open = openWindow }
+                MenuBarHint.shared.start(MenuBarHint.Source(system: system, settings: settings, usage: usage))
+            }
+            .onChange(of: settings.isShown) { MenuBarHint.shared.track() }
     }
 }
 
@@ -575,6 +579,7 @@ struct MenuBarPanel: View {
 
     private func panelShown(_ shown: Bool) {
         Self.isOpen = shown
+        if shown { MenuBarHint.shared.update() }
         guard shown else {
             // A confirmation or picker left open must not wait for the next opening.
             confirmingSimulators = nil

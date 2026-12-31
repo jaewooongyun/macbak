@@ -22,10 +22,13 @@ extension UsageWindow {
         return text + " 뒤 리셋"
     }
 
-    /// What the menu bar shows: the share used, or "1:40", the time to reset, once a short window (5시간) is used up.
+    /// What the menu bar shows: the share used, or the countdown once a short window is used up.
+    func menuBarText(now: Date = .now) -> String { countdown(now: now) ?? used.percentText }
+
+    /// "1:40", the time to reset, once a short window (5시간) is used up; nil otherwise.
     /// A longer limit keeps its percent: "4일" with no name beside it does not say what it counts.
-    func menuBarText(now: Date = .now) -> String {
-        guard isAtLimit, isShort, let resetsAt, resetsAt > now else { return used.percentText }
+    func countdown(now: Date = .now) -> String? {
+        guard isAtLimit, isShort, let resetsAt, resetsAt > now else { return nil }
         let minutes = Int(resetsAt.timeIntervalSince(now) / 60)
         return String(format: "%d:%02d", minutes / 60, minutes % 60)
     }
@@ -47,9 +50,11 @@ extension UsageAccount {
     /// The menu bar's bubble, with a mark while any window of the account is near or at its limit, as the memory symbol
     /// turns into a warning under pressure; a bare triangle would read the same as memory's.
     var menuBarSymbol: String {
-        windows.contains(where: \.isAtLimit) ? "exclamationmark.bubble.fill"
-            : windows.contains(where: \.isNearLimit) ? "exclamationmark.bubble" : "bubble.left"
+        markedWindow.map { $0.isAtLimit ? "exclamationmark.bubble.fill" : "exclamationmark.bubble" } ?? "bubble.left"
     }
+
+    /// The window that mark is about: one at its limit, or else one near it.
+    var markedWindow: UsageWindow? { windows.first(where: \.isAtLimit) ?? windows.first(where: \.isNearLimit) }
 
     /// Numbers that may be behind: the last read failed, or a read is under way after a long gap.
     var isFaded: Bool { isStale || isCatchingUp }

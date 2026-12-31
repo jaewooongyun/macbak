@@ -157,6 +157,7 @@ enum SnapshotRunner {
                 failures += render(card, size: .zero, look: look, to: outputDirectory.appendingPathComponent("memory-map\(suffix)-\(name).png"))
             }
             failures += render(GlyphCatalog(system: system, usage: usage, limited: limited), size: .zero, look: look, to: outputDirectory.appendingPathComponent("glyphs-\(name).png"))
+            failures += render(HintCatalog(), size: .zero, look: look, to: outputDirectory.appendingPathComponent("hints-\(name).png"))
             failures += render(VitalsExamples(), size: .zero, look: look, to: outputDirectory.appendingPathComponent("vitals-examples-\(name).png"))
         }
         exit(failures == 0 ? 0 : 1)
@@ -511,6 +512,56 @@ enum SnapshotRunner {
                 .frame(width: 190, height: 24, alignment: .leading)
                 .background(.background)
                 .environment(\.colorScheme, scheme)
+        }
+    }
+
+    /// The hint under the menu bar item in the states it explains, on a desktop of its own shade and on one of the other.
+    /// The README shows the second one ("모두").
+    private struct HintCatalog: View {
+        @Environment(\.colorScheme) private var scheme
+        private static let all = MenuBarContent(cpu: true, memory: true, disk: true, ai: true)
+        private static let calm = [UsageWindow(minutes: 300, used: 41, resetsAt: .now + 9_000)]
+        /// Title, content, pressure, the account's windows and the part under the pointer.
+        private static let cases: [(String, MenuBarContent, MemoryPressure, [UsageWindow], Int)] = [
+            ("메모리만 (기본)", MenuBarContent(), .normal, calm, 0),
+            ("모두", all, .normal, calm, 2),
+            ("모두, 숫자 끔", MenuBarContent(cpu: true, memory: true, disk: true, ai: true, value: false), .normal, calm, 3),
+            ("모두, 그래프", MenuBarContent(cpu: true, memory: true, disk: true, ai: true, graph: true), .normal, calm, 1),
+            ("두 곳이 경고", all, .warning, [UsageWindow(minutes: 300, used: 82, resetsAt: .now + 3_090)], 1),
+            ("5시간 한도 끝", all, .normal, [UsageWindow(minutes: 300, used: 100, resetsAt: .now + 6_030)], 3),
+            ("주간이 한도에 가까움", all, .normal, [UsageWindow(minutes: 300, used: 28, resetsAt: nil), UsageWindow(minutes: 10_080, used: 85, resetsAt: nil)], 3),
+            ("항목 없음", MenuBarContent(memory: false), .normal, calm, 0),
+        ]
+        var body: some View {
+            Grid(horizontalSpacing: 12, verticalSpacing: 12) {
+                ForEach(0..<(Self.cases.count + 1) / 2, id: \.self) { row in
+                    GridRow { ForEach(row * 2..<min(row * 2 + 2, Self.cases.count), id: \.self) { strip(Self.cases[$0], isDark: (row % 2 == 1) != (scheme == .dark)) } }
+                }
+            }
+            .padding(12)
+        }
+
+        private func strip(_ example: (String, MenuBarContent, MemoryPressure, [UsageWindow], Int), isDark: Bool) -> some View {
+            let (title, content, pressure, windows, over) = example
+            let usage = AIUsage.fixture(claude: [.windows(windows)], codex: [])
+            let gib: UInt64 = 1 << 30
+            let memory = MemoryUsage(physical: 48 * gib, app: 20 * gib, wired: 5 * gib, compressed: 5 * gib, cached: 8 * gib, free: 0,
+                                     swapUsed: 0, swapTotal: 0, pressure: pressure, pressureShare: 0.3)
+            let system = SystemMonitor.fixture(cpu: 0.23, memory: memory,
+                                               disk: DiskUsage(name: "Mac", total: 995_000_000_000, available: 528_000_000_000, availableNow: 500_000_000_000))
+            let parts = HintPart.all(for: content, memory: system.memory, disk: system.disk, account: usage.menuBarAccount(content.aiAccount))
+            let segments = MenuBarGlyph.widths(of: parts.map(\.id), in: content, system: system, usage: usage)
+            let image = MenuBarGlyph.image(for: content, system: system, usage: usage)
+            return VStack(alignment: .leading, spacing: 0) {
+                Image(nsImage: image).renderingMode(.template).padding(.leading, 90).frame(width: 480, height: 30, alignment: .leading)
+                    .foregroundStyle(isDark ? .white : .black)
+                    .background(isDark ? Color(white: 0.1) : Color(white: 0.93))
+                MenuBarHintCard(parts: parts, segments: segments, over: over, within: -82...382, isBarDark: isDark).padding(.leading, 90)
+                Spacer(minLength: 0)
+                Text(title).font(.caption).foregroundStyle(isDark ? .white : .black).padding(8)
+            }
+            .frame(width: 480, height: 170, alignment: .topLeading)
+            .background(isDark ? Color(red: 0.13, green: 0.17, blue: 0.23) : Color(red: 0.73, green: 0.78, blue: 0.83))
         }
     }
 

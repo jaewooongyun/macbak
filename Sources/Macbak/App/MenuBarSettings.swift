@@ -16,7 +16,20 @@ struct MenuBarContent: Equatable {
     var aiAccount: String?
     var value = true
     var graph = false
+
+    /// The parts to draw, from the left; the app's own symbol alone when there are none.
+    func items(account: UsageAccount?) -> [MenuBarItem] {
+        var items: [MenuBarItem] = []
+        if cpu { items.append(.cpu) }
+        if memory { items.append(.memory) }
+        if disk { items.append(.disk) }
+        if ai, account?.main != nil { items.append(.ai) }
+        return items.isEmpty ? [.app] : items
+    }
 }
+
+/// One part of the menu bar item.
+enum MenuBarItem { case cpu, memory, disk, ai, app }
 
 @MainActor
 @Observable
@@ -82,16 +95,26 @@ final class MenuBarSettings {
 @MainActor
 enum MenuBarGlyph {
     static let graphSamples = 30
+    /// Between the item's parts.
+    nonisolated static let spacing: CGFloat = 8
 
-    static func image(for content: MenuBarContent, system: SystemMonitor, usage: AIUsage) -> NSImage {
-        let renderer = ImageRenderer(content: GlyphView(content: content, cpu: system.vitals?.cpu,
+    /// - Parameter part: draws this part alone.
+    static func image(for content: MenuBarContent, only part: MenuBarItem? = nil, system: SystemMonitor, usage: AIUsage) -> NSImage {
+        let account = content.ai ? usage.menuBarAccount(content.aiAccount) : nil
+        let renderer = ImageRenderer(content: GlyphView(items: part.map { [$0] } ?? content.items(account: account),
+                                                        content: content, cpu: system.vitals?.cpu,
                                                         memory: system.memory, disk: system.disk, history: system.history,
-                                                        usage: content.ai ? usage.menuBarAccount(content.aiAccount) : nil))
+                                                        usage: account))
         // The item shows on every display's menu bar, so render for the sharpest one.
         renderer.scale = NSScreen.screens.map(\.backingScaleFactor).max() ?? 2
         let image = renderer.nsImage ?? NSImage(systemSymbolName: "waveform.path.ecg", accessibilityDescription: nil) ?? NSImage()
         image.isTemplate = true
         return image
+    }
+
+    /// How wide each part is, measured by drawing it alone, so the hint's lines meet the icons in every combination.
+    static func widths(of parts: [MenuBarItem], in content: MenuBarContent, system: SystemMonitor, usage: AIUsage) -> [CGFloat] {
+        parts.map { image(for: content, only: $0, system: system, usage: usage).size.width }
     }
 
     static func accessibilityText(for content: MenuBarContent, system: SystemMonitor, usage: AIUsage) -> String {
@@ -121,6 +144,7 @@ enum MenuBarGlyph {
     }
 
     private struct GlyphView: View {
+        let items: [MenuBarItem]
         let content: MenuBarContent
         /// The whole Mac's CPU, 0...1; nil before two readings.
         let cpu: Double?
@@ -133,13 +157,15 @@ enum MenuBarGlyph {
         private let font = Font(NSFont.menuBarFont(ofSize: 0) as CTFont).monospacedDigit()
 
         var body: some View {
-            HStack(spacing: 8) {
-                if content.cpu { cpuSegment }
-                if content.memory { memorySegment }
-                if content.disk { diskSegment }
-                if let usage, let main = usage.main { usageSegment(usage, main) }
-                if !content.cpu && !content.memory && !content.disk && usage?.main == nil {
-                    Image(systemName: "waveform.path.ecg")
+            HStack(spacing: MenuBarGlyph.spacing) {
+                ForEach(items, id: \.self) { item in
+                    switch item {
+                    case .cpu: cpuSegment
+                    case .memory: memorySegment
+                    case .disk: diskSegment
+                    case .ai: if let usage, let main = usage.main { usageSegment(usage, main) }
+                    case .app: Image(systemName: "waveform.path.ecg")
+                    }
                 }
             }
             .font(font)
