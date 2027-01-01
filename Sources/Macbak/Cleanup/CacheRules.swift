@@ -40,7 +40,7 @@ enum CacheRules {
         let (decision, why) = decide(path: path, inside: inside, beside: beside, home: home)
         let hp = homePath(path)
         if decision == .userData { return Verdict(tier: .keep, why: why, devRow: nil) }
-        let all = home.flatMap { try? FileManager.default.contentsOfDirectory(atPath: $0.appending(path: hp).path(percentEncoded: false)) }
+        let all = home.flatMap { entries($0.appending(path: hp).path(percentEncoded: false)) }
         let child = containsKeep(hp, inside, children: all?.sorted())
         if !child.isEmpty { return Verdict(tier: .keep, why: "holds protected " + child, devRow: nil) }
         if let row = devRow(hp) { return Verdict(tier: row.tier, why: "developer table: " + row.cost, devRow: row) }
@@ -89,7 +89,7 @@ enum CacheRules {
     /// `stateName(in:)` over the rules listing and every name directly inside the folder: the listing stops after eight
     /// names, so a `sessions/` sorted after many hash-named files would not show in it.
     static func stateName(of folder: URL, listing: String) -> String? {
-        let children = (try? FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false))) ?? []
+        let children = entries(folder.path(percentEncoded: false)) ?? []
         return stateName(in: listing) ?? stateName(in: children.joined(separator: ", "))
     }
 
@@ -488,7 +488,7 @@ enum CacheRules {
         }
         if let home {
             let parent = home.appending(path: (path as NSString).deletingLastPathComponent)
-            if let siblings = try? FileManager.default.contentsOfDirectory(atPath: parent.path(percentEncoded: false)) {
+            if let siblings = entries(parent.path(percentEncoded: false)) {
                 bes.formUnion(siblings)
             }
         }
@@ -701,9 +701,16 @@ enum CacheRules {
         return (parts.joined(separator: ", "), beside)
     }
 
+    /// The names directly inside; nil when the folder cannot be read, or is in the Music or TV app's store: the item may
+    /// be a link that leads there.
+    private static func entries(_ folder: String) -> [String]? {
+        guard !SpaceMap.leadsIntoMediaStore(URL(filePath: folder)) else { return nil }
+        return try? FileManager.default.contentsOfDirectory(atPath: folder)
+    }
+
     /// Sorted by code points, like Python's `sorted` on the names macOS returns.
     static func names(_ folder: String, excluding: String?, limit: Int) -> String {
-        guard let entries = try? FileManager.default.contentsOfDirectory(atPath: folder) else { return "(unreadable)" }
+        guard let entries = entries(folder) else { return "(unreadable)" }
         let sorted = entries.filter { $0 != excluding }.sorted { $0.unicodeScalars.lexicographicallyPrecedes($1.unicodeScalars) }
         let out = sorted.prefix(limit).map { name -> String in
             var isDirectory: ObjCBool = false

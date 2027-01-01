@@ -37,7 +37,8 @@ extension SessionLog {
 
         func walk(_ folder: URL, project: String?, nestable: Bool) {
             let depth = folder.standardizedFileURL.pathComponents.count
-            guard let walker = files.enumerator(at: folder, includingPropertiesForKeys: Array(allKeys), errorHandler: { _, _ in true }) else { return }
+            guard !SpaceMap.leadsIntoMediaStore(folder),
+                  let walker = files.enumerator(at: folder, includingPropertiesForKeys: Array(allKeys), errorHandler: { _, _ in true }) else { return }
             walker.forEachItem { url in
                 guard url.pathExtension == fileExtension, let values = try? url.resourceValues(forKeys: allKeys),
                       values.isRegularFile == true else { return true }
@@ -51,7 +52,7 @@ extension SessionLog {
         case .anywhere:
             walk(base, project: nil, nestable: false)
         case .perProject(let folder):
-            let projects = (try? files.contentsOfDirectory(at: base, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
+            let projects = ScanSupport.children(of: base) ?? []
             for project in projects where (try? project.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
                 walk(folder.isEmpty ? project : project.appending(path: folder), project: project.lastPathComponent, nestable: true)
             }
@@ -79,7 +80,7 @@ extension SessionLog {
 
 extension JobStore {
     func jobFolders(home: URL) -> [URL] {
-        (try? FileManager.default.contentsOfDirectory(at: home.appending(path: root), includingPropertiesForKeys: nil)) ?? []
+        ScanSupport.children(of: home.appending(path: root)) ?? []
     }
 
     /// The single `field` of the job's state file; nil when the file is missing or unreadable.

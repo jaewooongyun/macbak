@@ -445,6 +445,14 @@ enum TreeWalk {
             facts.gap = "심볼릭 링크"
             return facts
         }
+        /// Whether a folder is one of the Music and TV apps' stores: never listed, and what holds one is kept.
+        func isStore(_ folder: URL, _ told: (URL) -> Bool = SpaceMap.isMediaStore) -> Bool {
+            guard told(folder) else { return false }
+            facts.alarm = folder.lastPathComponent
+            facts.gap = "열지 않는 폴더: \(folder.lastPathComponent)"
+            return true
+        }
+        if top.isDirectory == true, isStore(url, SpaceMap.leadsIntoMediaStore) { return facts }
         // The item itself counts too: a key file can sit directly in a cache folder's parent.
         if let alarm, alarm(url, top.isDirectory == true) { facts.alarm = url.lastPathComponent }
         if let notice, notice(url) { facts.noticed = url.lastPathComponent }
@@ -475,6 +483,7 @@ enum TreeWalk {
                 facts.gap = "읽을 수 없음: \(item.lastPathComponent)"
                 return false
             }
+            if values.isDirectory == true, isStore(item) { return false }
             // Before the regular-file filter: disk images and archives are often folders (.sparsebundle, .xcarchive).
             if facts.alarm == nil, let alarm, alarm(item, values.isDirectory == true) { facts.alarm = item.lastPathComponent }
             if facts.noticed == nil, let notice, notice(item) { facts.noticed = item.lastPathComponent }

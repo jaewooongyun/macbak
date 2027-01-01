@@ -54,7 +54,7 @@ enum MediaWalk {
             facts.gap = "폴더가 아닙니다"
             return facts
         }
-        if top.isPackage == true {
+        if top.isPackage == true || SpaceMap.leadsIntoMediaStore(folder) {
             facts.alarm = folder.lastPathComponent
             return facts
         }
@@ -84,7 +84,7 @@ enum MediaWalk {
             }
             if values.isDirectory == true {
                 // Returned before the walk would list it.
-                if values.isPackage == true || (values.volumeIdentifier as? NSObject).map({ !$0.isEqual(volume) }) ?? true {
+                if values.isPackage == true || SpaceMap.isMediaStore(item) || (values.volumeIdentifier as? NSObject).map({ !$0.isEqual(volume) }) ?? true {
                     facts.alarm = name
                     return false
                 }

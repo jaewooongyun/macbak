@@ -157,7 +157,7 @@ enum ProjectDiscovery {
                     guard let values = try? child.resourceValues(forKeys: Set(keys)), values.isDirectory == true, values.isSymbolicLink != true,
                           values.isPackage != true, let volume, (values.volumeIdentifier as? NSObject)?.isEqual(volume) == true,
                           !name.hasPrefix("."), !opaque.contains(name), !CleanupRoots.isManagedSoftware(name),
-                          level > 0 || !SpaceMap.isPrivateSupport(name) else { continue }
+                          level > 0 || !SpaceMap.isPrivateSupport(name), !SpaceMap.isMediaStore(name, in: folder.lastPathComponent) else { continue }
                     queue.append((child, level + 1))
                 }
             }
@@ -233,7 +233,7 @@ enum ProjectDiscovery {
                 }
                 return
             }
-            if opaque.contains(folder.lastPathComponent) { return }
+            if opaque.contains(folder.lastPathComponent) || SpaceMap.isMediaStore(folder) { return }
             guard let children = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys) else {
                 counts["읽지 못한 폴더", default: 0] += 1
                 return

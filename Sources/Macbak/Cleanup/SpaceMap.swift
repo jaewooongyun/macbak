@@ -114,7 +114,7 @@ struct SpaceMap: Sendable {
         var places: [(url: URL, title: String?, children: [URL])] = []
         let entries = { (folder: URL, keep: (String) -> Bool) -> [URL] in
             ((try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isSymbolicLinkKey])) ?? [])
-                .filter { keep($0.lastPathComponent) && !isLink($0) && !isGuarded($0) }
+                .filter { keep($0.lastPathComponent) && !isGuarded($0) && !isLink($0) }
         }
         // Nothing reached through a link: not the home itself, nor `~/Library` or the folders below it.
         guard isUnlinked(home) else { return SpaceMap(measuredAt: .now) }
@@ -250,12 +250,36 @@ struct SpaceMap: Sendable {
                     children: folded(root.children, parent: resolved(url), parentBytes: root.bytes, ownFiles: root.own))
     }
 
-    /// A folder below a measured root that is a person's or another app's: containers, mail and messages, cloud folders.
+    /// A folder below a measured root that is a person's or another app's: containers, mail and messages, cloud folders,
+    /// the photo library, the Music and TV apps' stores.
     static func isGuarded(_ url: URL) -> Bool {
         let name = url.lastPathComponent.lowercased()
-        return ["containers", "group containers", "mail", "messages", "mobile documents", "cloudstorage", "safari", "photos library.photoslibrary"]
-            .contains(name) && url.deletingLastPathComponent().lastPathComponent.lowercased() == "library" || name.hasSuffix(".photoslibrary")
+        let parent = url.deletingLastPathComponent().lastPathComponent.lowercased()
+        if isMediaStore(name, in: parent) || name.hasSuffix(".photoslibrary") { return true }
+        return parent == "library" && ["containers", "group containers", "mail", "messages", "mobile documents", "cloudstorage", "safari"].contains(name)
     }
+
+    /// The Music and TV apps' own stores, told by a folder's name and its parent's, without case. No scan lists one.
+    /// - Important: Listing one makes macOS ask the person for access to Apple Music and their media library, which Macbak
+    ///   never needs. Seen for `~/Library/Caches/com.apple.Music` (2026-12-31); the others are left out to be safe.
+    static func isMediaStore(_ name: String, in parent: @autoclosure () -> String) -> Bool {
+        let name = name.lowercased()
+        return ["com.apple.music", "com.apple.tv"].contains(name) || name.hasSuffix(".musiclibrary") || name.hasSuffix(".tvlibrary")
+            || name == "music" && parent().lowercased() == "application support"
+    }
+
+    static func isMediaStore(_ url: URL) -> Bool {
+        isMediaStore(url.lastPathComponent, in: url.deletingLastPathComponent().lastPathComponent)
+    }
+
+    /// Whether the path names a store or anything inside one.
+    static func isInMediaStore(_ path: String) -> Bool {
+        let parts = path.split(separator: "/").map(String.init)
+        return zip(parts, [""] + parts).contains { isMediaStore($0, in: $1) }
+    }
+
+    /// Whether opening `url` would open a store, whatever links on the way lead there.
+    static func leadsIntoMediaStore(_ url: URL) -> Bool { PathGuard.realPath(url).map(isInMediaStore) ?? false }
 
     /// This account's own temporary and cache folders under `/var/folders`, as macOS names them.
     static func temporaryFolders() -> [URL] {

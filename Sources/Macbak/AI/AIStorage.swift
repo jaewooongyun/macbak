@@ -56,7 +56,8 @@ enum FolderScanner {
     static func size(of url: URL, budget: TimeInterval = 6, modifiedBefore cutoff: Date? = nil) -> FolderSize {
         let keys: [URLResourceKey] = [.isRegularFileKey, .totalFileAllocatedSizeKey, .contentModificationDateKey]
         var result = FolderSize()
-        guard let walker = FileManager.default.enumerator(at: url, includingPropertiesForKeys: keys, errorHandler: { _, _ in true }) else { return result }
+        guard !SpaceMap.leadsIntoMediaStore(url),
+              let walker = FileManager.default.enumerator(at: url, includingPropertiesForKeys: keys, errorHandler: { _, _ in true }) else { return result }
         let deadline = Date.now.addingTimeInterval(budget)
         walker.forEachItem { file in
             guard let values = try? file.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { return true }

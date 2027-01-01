@@ -48,9 +48,10 @@ enum ScanSupport {
         return URL(fileURLWithPath: real, isDirectory: true)
     }
 
-    /// nil when the folder cannot be listed, which callers treat as "could not tell", never as "empty".
+    /// nil, which is not empty, when the folder cannot be listed or leads into the Music or TV app's store. A caller that
+    /// judges by the list keeps what it judges; one that only looks for items finds none there.
     static func children(of folder: URL) -> [URL]? {
-        try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        SpaceMap.leadsIntoMediaStore(folder) ? nil : try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
     }
 
     /// A folder's entries as targets, links left out. The path guard refuses a link anywhere on a target's path, so one

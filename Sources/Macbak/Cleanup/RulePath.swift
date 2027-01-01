@@ -45,6 +45,7 @@ enum GitBoundary {
     static func state(of folder: URL, home: URL, budget: Duration = .seconds(5)) -> State {
         guard let homeReal = PathGuard.realPath(home), let real = PathGuard.realPath(folder),
               real.hasPrefix(homeReal + "/") else { return .unknown }
+        if SpaceMap.isInMediaStore(real) { return .unknown }
         var path = real
         while path.count > homeReal.count, path.hasPrefix(homeReal + "/") {
             if hasGit(path) { return .workTree }
@@ -58,7 +59,7 @@ enum GitBoundary {
     }
 
     /// A walk below the folder that stops at the first `.git` (any case), never follows links and counts an unreadable
-    /// item or the budget running out as unknown.
+    /// item, one that is not its to open or the budget running out as unknown.
     private static func holdsGit(_ folder: URL, budget: Duration) -> State {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: budget)
@@ -67,7 +68,8 @@ enum GitBoundary {
                                                           errorHandler: { _, _ in failed = true; return false }) else { return .unknown }
         var found: State?
         walker.forEachItem { item in
-            if clock.now >= deadline {
+            // The Music and TV apps' stores are not looked into: stopped before the walk lists one.
+            if clock.now >= deadline || SpaceMap.isMediaStore(item) {
                 found = .unknown
             } else if item.lastPathComponent.lowercased() == ".git" {
                 found = .workTree

@@ -36,7 +36,8 @@ enum AISessions {
     /// The `*.json` files in `folder`; nil when the folder cannot be listed. A file that does not parse is left out,
     /// so its session is never offered.
     static func read(_ folder: String, load: (String) -> Data? = { FileManager.default.contents(atPath: $0) }) -> [Record]? {
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder) else { return nil }
+        guard !SpaceMap.leadsIntoMediaStore(URL(filePath: folder)),
+              let names = try? FileManager.default.contentsOfDirectory(atPath: folder) else { return nil }
         return names.filter { $0.hasSuffix(".json") }.sorted().compactMap { load(folder + "/" + $0).flatMap(parse) }
     }
 

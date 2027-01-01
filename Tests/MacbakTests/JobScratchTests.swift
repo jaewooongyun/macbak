@@ -67,6 +67,16 @@ import Testing
         #expect(!row.isSelectable && row.verdict.reason == "세션 기록을 읽지 못했습니다")
     }
 
+    /// The sessions' folder may be a link into the Music app's store, which is not listed: which jobs they use is not known.
+    @Test func sessionsInAMediaStoreKeepEveryJob() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        try Self.job(box, "done-old")
+        _ = try box.link(".claude/sessions", to: box.folder("Library/Caches/com.apple.Music"))
+        let row = try #require(Self.rows(box)["done-old"])
+        #expect(!row.isSelectable && row.verdict.reason == "세션 목록을 읽지 못했습니다")
+    }
+
     @Test func aJobNotDoneOrNotQuietIsNoCandidate() throws {
         let box = try Sandbox()
         defer { box.remove() }

@@ -27,7 +27,7 @@ enum AppCacheScanner {
             let name = item.lastPathComponent
             let path = PathKey.fold(item.path(percentEncoded: false))
             guard !name.hasPrefix("."), !name.hasPrefix("com.apple."), !excludedNames.contains(name), !CleanupRoots.isManagedSoftware(name),
-                  !claimed.contains(where: { path == $0 || path.hasPrefix($0 + "/") || $0.hasPrefix(path + "/") }) else { continue }
+                  !SpaceMap.isMediaStore(item), !claimed.contains(where: { path == $0 || path.hasPrefix($0 + "/") || $0.hasPrefix(path + "/") }) else { continue }
             let before = FileIdentity.of(item.path(percentEncoded: false))
             let facts = TreeWalk.inspect(item, budget: .seconds(30), alarm: CacheRules.isAlarmName, notice: CacheRules.blocksShallow)
             guard facts.bytes >= ScanSupport.minimumBytes || !facts.isComplete else { continue }

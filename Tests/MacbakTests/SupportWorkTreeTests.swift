@@ -35,6 +35,7 @@ import Testing
         let box = try Sandbox()
         defer { box.remove() }
         for path in ["Library/Application Support/AddressBook/x", "Library/Application Support/com.apple.tool/x",
+                     "Library/Application Support/Music/x",
                      "Library/Application Support/Tool/.hidden/x", "Library/Application Support/Tool/a/b/c/d/e/f/x"] {
             try box.file(path + "/.git/HEAD")
         }

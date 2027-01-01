@@ -66,8 +66,8 @@ enum GeneralCacheScanner {
         classify(home: context.home, userRules: context.userRules, managed: context.managed)
     }
 
-    /// What the general scan leaves to others or never looks at: other scanners' folders, security software, the AI
-    /// tools' folders (`claimed`, from `aiClaimed`).
+    /// What the general scan leaves to others or never looks at: other scanners' folders, security software, the Music and
+    /// TV apps' stores, the AI tools' folders (`claimed`, from `aiClaimed`).
     static func isExcluded(_ relative: String, home: URL, claimed: [String], managed: ManagedList = .bundled) -> Bool {
         // The owned folder itself too ("Library/Logs" for "Library/Logs/"): a rule could name it.
         if ownedElsewhere.contains(where: { owned in
@@ -75,6 +75,8 @@ enum GeneralCacheScanner {
             return relative == root || relative.hasPrefix(root + "/")
         }) { return true }
         if CleanupRoots.isManagedSoftware(relative, extra: managed) { return true }
+        // No pattern reaches one (`expand`), but a person's rule could name it or a folder inside.
+        if SpaceMap.isInMediaStore(relative) { return true }
         let folded = PathKey.fold(home.appending(path: relative).path(percentEncoded: false))
         return claimed.contains(where: { folded == $0 || folded.hasPrefix($0 + "/") })
     }
@@ -91,7 +93,7 @@ enum GeneralCacheScanner {
         // A rule acts only while its path may act (`RulePath`) and its folder neither sits in nor holds a git work tree;
         // one no pattern reaches is listed through the rule alone.
         let rules = Set(userRules.filter { rule in
-            RulePath.isActive(rule, home: home) && !excluded(rule) && GitBoundary.state(of: home.appending(path: rule), home: home) == .clear
+            !excluded(rule) && RulePath.isActive(rule, home: home) && GitBoundary.state(of: home.appending(path: rule), home: home) == .clear
         })
         let ruleOnly = rules.subtracting(relatives)
         relatives.formUnion(ruleOnly)
@@ -240,15 +242,18 @@ enum GeneralCacheScanner {
                     next.append(prefix.isEmpty ? component : prefix + "/" + component)
                     continue
                 }
-                let folder = home.appending(path: prefix).path(percentEncoded: false)
+                let folder = home.appending(path: prefix)
+                // A link may lead into a store under any name.
+                guard !SpaceMap.leadsIntoMediaStore(folder) else { continue }
                 let names: [String]
                 do {
-                    names = try FileManager.default.contentsOfDirectory(atPath: folder)
+                    names = try FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false))
                 } catch {
                     if isDenial(error) { denied.insert(prefix) }
                     continue
                 }
-                for name in names where matches(name, component) {
+                let parent = (prefix as NSString).lastPathComponent
+                for name in names where matches(name, component) && !SpaceMap.isMediaStore(name, in: parent) {
                     next.append(prefix.isEmpty ? name : prefix + "/" + name)
                 }
             }

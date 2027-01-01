@@ -30,7 +30,9 @@ enum JobScratch {
         guard let newest = facts.newest else { return ("빈 임시 폴더입니다", facts) }
         if inputs.now.timeIntervalSince(newest) < age { return ("최근에 바뀐 파일이 있습니다", facts) }
         if let sessions = store.sessions {
-            guard let names = try? FileManager.default.contentsOfDirectory(atPath: home.appending(path: sessions).path(percentEncoded: false)) else {
+            let folder = home.appending(path: sessions)
+            guard !SpaceMap.leadsIntoMediaStore(folder),
+                  let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)) else {
                 return ("세션 목록을 읽지 못했습니다", facts)
             }
             for name in names where name.hasSuffix(".json") {

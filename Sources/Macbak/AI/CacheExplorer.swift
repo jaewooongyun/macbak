@@ -268,7 +268,8 @@ enum ExplorerProbes {
     static let hashed = Pattern(#"^[0-9a-fA-F]{4,}(\.|_|$)|^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-|^[A-Za-z0-9_-]{22,}$"#)
 
     static func listDeeper(_ url: URL) -> String {
-        guard let walker = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else {
+        guard !SpaceMap.leadsIntoMediaStore(url),
+              let walker = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else {
             return "unreadable"
         }
         var names: [String] = []
@@ -278,6 +279,7 @@ enum ExplorerProbes {
                 walker.skipDescendants()
                 continue
             }
+            if SpaceMap.isMediaStore(item) { walker.skipDescendants() }
             let relative = item.path(percentEncoded: false).replacingOccurrences(of: base.hasSuffix("/") ? base : base + "/", with: "")
             let isDirectory = (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
             names.append(relative + (isDirectory ? "/" : ""))
@@ -297,9 +299,11 @@ enum ExplorerProbes {
         var newest: Date?, oldest: Date?
         var items: [URL] = []
         if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
-            guard let walker = FileManager.default.enumerator(at: url, includingPropertiesForKeys: keys) else { return "unreadable" }
+            guard !SpaceMap.leadsIntoMediaStore(url),
+                  let walker = FileManager.default.enumerator(at: url, includingPropertiesForKeys: keys) else { return "unreadable" }
             for case let item as URL in walker {
                 items.append(item)
+                if SpaceMap.isMediaStore(item) { walker.skipDescendants() }
                 if items.count >= 20_000 { break }
             }
         } else {
