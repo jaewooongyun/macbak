@@ -18,8 +18,9 @@ func stem(_ name: Substring) -> Substring {
 }
 
 /// Classifies processes with lookup tables built once from the catalog: one path split and a few dictionary lookups each.
-/// - Important: Runs for every process (about 800) on every sample. Searching each path once per tool, and parsing
-///   paths with `URL(fileURLWithPath:)` (which calls `lstat`), kept a fifth of a core busy.
+/// - Important: Runs for every process a sample does not know, which is all of them (about 800) once a minute, for a scan
+///   and right before a deletion. Searching each path once per tool, and parsing paths with `URL(fileURLWithPath:)` (which
+///   calls `lstat`), kept a fifth of a core busy on every sample.
 struct AIProcessClassifier {
     /// Runtimes whose own name says nothing; the script they run names the tool.
     static let runtimes: Set<Substring> = ["node", "bun", "deno"]
@@ -148,7 +149,28 @@ enum AIProcessSampler {
         let running: Set<String>
         /// The process list was read in full. When false, `running` may be missing tools.
         let complete: Bool
+        /// What to hand the next sample.
+        let known: [pid_t: Known]
     }
+
+    /// What a sample made of one process.
+    struct Known: Sendable {
+        var process: Identity
+        /// nil: not an AI tool.
+        var tool: AITool?
+        var readAt: ContinuousClock.Instant
+    }
+
+    /// Tells whether an id is still the process it was: another one starts at another time, and one that runs another
+    /// program in its place gets that program's name. Not when the two programs share a name, hence `knownFor`.
+    struct Identity: Equatable, Sendable {
+        var seconds: Int
+        var microseconds: Int32
+        var name: String
+    }
+
+    /// How long a process is known before it is read again: with a sample every 2 seconds, never over a minute.
+    static let knownFor = Duration.seconds(58)
 
     private struct Hit {
         let tool: AITool
@@ -160,8 +182,16 @@ enum AIProcessSampler {
 
     /// CPU percent comes from the change in each process's CPU time between two samples.
     /// - Note: `ri_user_time`/`ri_system_time` and `mach_absolute_time()` are both in mach ticks, so the ratio needs no timebase.
-    static func sample(previous: [pid_t: UInt64], previousTime: UInt64, classifier: AIProcessClassifier = .catalog) -> Result {
+    /// - Parameter known: the last result's, so a process seen before is not read and classified again: 20 ms a sample
+    ///   for 1,424 processes (measured 2026-12-31). nil reads every process and remembers none, as the check right before
+    ///   a deletion must.
+    static func sample(previous: [pid_t: UInt64], previousTime: UInt64, known: [pid_t: Known]? = nil,
+                       classifier: AIProcessClassifier = .catalog) -> Result {
         let now = mach_absolute_time()
+        let readAt = ContinuousClock.now
+        // Before the processes are read: one that changes in between then looks changed to the next sample.
+        let identities = known == nil ? [:] : identities()
+        var remembered: [pid_t: Known] = [:]
         let elapsed = previousTime > 0 ? Double(now - previousTime) : 0
 
         var pids = [pid_t](repeating: 0, count: 8192)
@@ -175,14 +205,29 @@ enum AIProcessSampler {
         var running: Set<String> = []
 
         for pid in pids.prefix(max(count, 0)) where pid > 0 {
-            var facts = ProcessFacts(name: name(of: pid), path: path(of: pid))
-            let told = identify(path: facts.path, mine: { owner(of: pid) == me }, started: { ProcessArguments.startPath(pid) })
-            facts.path = told.path
-            if !told.known { complete = false }
-            var tool = classifier.tool(for: facts)
-            if tool == nil, AIProcessClassifier.runtimes.contains(Substring(facts.name)) {
-                (facts.argv0, facts.script) = ProcessArguments.read(pid)
-                tool = classifier.tool(for: facts)
+            let identity = identities[pid]
+            let tool: AITool?
+            var argv0: String?
+            if let identity, let before = known?[pid], before.process == identity, readAt - before.readAt < knownFor {
+                tool = before.tool
+                remembered[pid] = before
+            } else {
+                var facts = ProcessFacts(name: name(of: pid), path: path(of: pid))
+                let told = identify(path: facts.path, mine: { owner(of: pid) == me }, started: { ProcessArguments.startPath(pid) })
+                // Only what the live path told is remembered: the arguments are the process's own to rewrite, and one
+                // without a path may get one, or end.
+                var lasts = !facts.path.isEmpty
+                facts.path = told.path
+                if !told.known { complete = false }
+                var found = classifier.tool(for: facts)
+                if found == nil, AIProcessClassifier.runtimes.contains(Substring(facts.name)) {
+                    (facts.argv0, facts.script) = ProcessArguments.read(pid)
+                    found = classifier.tool(for: facts)
+                    lasts = false
+                }
+                tool = found
+                argv0 = facts.argv0
+                if lasts, let identity { remembered[pid] = Known(process: identity, tool: found, readAt: readAt) }
             }
             guard let tool else { continue }
             // Running even when its usage cannot be read: dropping it here once let its cache count as unused.
@@ -191,14 +236,14 @@ enum AIProcessSampler {
             // person's session and its CPU and memory are not theirs.
             let parentID = parent(of: pid)
             if parentID == ownID { continue }
-            if tool.process.needsArgv0, facts.argv0 == nil { facts.argv0 = ProcessArguments.read(pid).argv0 }
+            if tool.process.needsArgv0, argv0 == nil { argv0 = ProcessArguments.read(pid).argv0 }
             guard let usage = resourceUsage(of: pid) else { continue }
 
             let cpuTime = usage.ri_user_time + usage.ri_system_time
             times[pid] = cpuTime
             var cpu = 0.0
             if elapsed > 0, let before = previous[pid], cpuTime >= before { cpu = Double(cpuTime - before) / elapsed * 100 }
-            hits[pid] = Hit(tool: tool, parent: parentID, argv0: facts.argv0, memory: usage.ri_phys_footprint, cpu: cpu)
+            hits[pid] = Hit(tool: tool, parent: parentID, argv0: argv0, memory: usage.ri_phys_footprint, cpu: cpu)
         }
 
         var usage: [AITool: AIToolUsage] = [:]
@@ -210,7 +255,7 @@ enum AIProcessSampler {
             if hit.tool.process.isSession(argv0: hit.argv0, parentIsSameTool: hits[hit.parent]?.tool == hit.tool) { entry.sessions += 1 }
             usage[hit.tool] = entry
         }
-        return Result(tools: Array(usage.values), cpuTimes: times, time: now, running: running, complete: complete)
+        return Result(tools: Array(usage.values), cpuTimes: times, time: now, running: running, complete: complete, known: remembered)
     }
 
     /// The path a process is told by, and whether the sample can still say which tools are not running.
@@ -221,6 +266,27 @@ enum AIProcessSampler {
         guard path.isEmpty, mine() else { return (path, true) }
         let start = started() ?? ""
         return (start, !start.isEmpty)
+    }
+
+    /// Every live process's start time and short name, by id, from the kernel's table in one call. One that ended and was not
+    /// collected yet is left out, so that it is read, which tells it runs nothing. Empty when the table cannot be read,
+    /// also when more processes started since its size was asked than it left room for: nothing is known then.
+    private static func identities() -> [pid_t: Identity] {
+        var mib = [CTL_KERN, KERN_PROC, KERN_PROC_ALL]
+        var size = 0
+        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0 else { return [:] }
+        let stride = MemoryLayout<kinfo_proc>.stride
+        var table = [kinfo_proc](repeating: kinfo_proc(), count: size / stride + 64)
+        size = table.count * stride
+        guard sysctl(&mib, 3, &table, &size, nil, 0) == 0 else { return [:] }
+        var found: [pid_t: Identity] = [:]
+        for info in table.prefix(size / stride) where Int32(info.kp_proc.p_stat) != SZOMB {
+            let process = info.kp_proc, started = process.p_un.__p_starttime
+            found[process.p_pid] = Identity(seconds: started.tv_sec, microseconds: started.tv_usec, name: withUnsafeBytes(of: process.p_comm) {
+                String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
+            })
+        }
+        return found
     }
 
     private static func name(of pid: pid_t) -> String {

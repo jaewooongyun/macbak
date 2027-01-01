@@ -273,7 +273,8 @@ final class AIStorage {
         report.map { Date.now.timeIntervalSince($0.scannedAt) > CleanupCandidate.resultLifetime || $0.ages != ages } ?? true
     }
 
-    /// Scans off the main actor. Running tools come from the monitor's latest sample; before the first sample nothing counts as unused.
+    /// Scans off the main actor. Running tools are read for the scan, since the monitor remembers what a process is for up to
+    /// a minute; while the monitor has no sample nothing counts as unused.
     /// A call while a scan runs waits for that scan rather than returning at once, so the caller never reads the old report.
     func scan(using monitor: AIMonitor) async {
         while isDeleting() {
@@ -283,10 +284,13 @@ final class AIStorage {
         if let current { return await current.value }
         let task = Task { [self] in
             scanning = true
-            let running = monitor.runningToolIDs
+            let isWatched = monitor.runningToolIDs != nil
             let read = read
             let ages = ages
-            var fresh = await Task.detached(priority: .utility) { read(running, ages) }.value
+            var fresh = await Task.detached(priority: .utility) {
+                let sample = isWatched ? AIProcessSampler.sample(previous: [:], previousTime: 0) : nil
+                return read(sample.flatMap { $0.complete ? $0.running : nil }, ages)
+            }.value
             fresh.candidates.removeAll { forgottenWhileScanning.contains($0.id) }
             forgottenWhileScanning = []
             // Settings changed while it read: its rows were judged by other ages, so it is not kept.

@@ -27,7 +27,7 @@ struct AIActivitySample: Identifiable, Equatable, Sendable {
 
 /// Reads AI process usage every 2 seconds and session metadata every 30 seconds, all off the main actor.
 /// - Important: Samples only while the window or the menu bar panel is on screen: nothing else shows this data, and
-///   scanning about 800 processes every 2 seconds is the app's largest steady cost. Otherwise it pauses.
+///   going through every process of the Mac every 2 seconds is work for no one. Otherwise it pauses.
 @MainActor
 @Observable
 final class AIMonitor {
@@ -44,6 +44,7 @@ final class AIMonitor {
 
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var cpuTimes: [pid_t: UInt64] = [:]
+    @ObservationIgnored private var known: [pid_t: AIProcessSampler.Known] = [:]
     @ObservationIgnored private var lastSampleTime: UInt64 = 0
     @ObservationIgnored private var tick = 0
     @ObservationIgnored private var paused = false
@@ -103,6 +104,7 @@ final class AIMonitor {
         lastRunning = []
         lastSampleComplete = false
         cpuTimes = [:]
+        known = [:]
         lastSampleTime = 0
         tick = 0
     }
@@ -115,8 +117,12 @@ final class AIMonitor {
     private func sampleProcesses() async {
         let previous = cpuTimes
         let previousTime = lastSampleTime
-        let result = await Task.detached(priority: .utility) { AIProcessSampler.sample(previous: previous, previousTime: previousTime) }.value
+        let known = known
+        let result = await Task.detached(priority: .utility) {
+            AIProcessSampler.sample(previous: previous, previousTime: previousTime, known: known)
+        }.value
         cpuTimes = result.cpuTimes
+        self.known = result.known
         lastSampleTime = result.time
         tools = result.tools.sorted { $0.memory > $1.memory }
         lastRunning = result.running
