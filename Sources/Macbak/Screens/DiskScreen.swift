@@ -42,12 +42,9 @@ struct DiskScreen: View {
             // cards around it are not re-laid out and redrawn for each item the model looks at.
             .animation(reduceMotion ? nil : Theme.stateChange, value: showsExplorer)
         }
-        // The usual and the expanded scan together, when either result is old; the coordinator decides. The space map
-        // after them, never beside them, when it is old.
-        .task {
-            await cleanup.scanEverything()
-            if cleanup.isSpaceStale, !Task.isCancelled { await cleanup.measureSpace() }
-        }
+        // The usual and the expanded scan together, when either result is old; the coordinator decides. The space map only
+        // when a person asks for it on its card: it walks the whole home.
+        .task { await cleanup.scanEverything() }
         .task {
             if storage.isStale {
                 await ai.wake()
@@ -190,10 +187,7 @@ struct DiskScreen: View {
     /// Both scans again, the expanded one too, whatever their age.
     private func rescan() {
         system.refreshAll()
-        Task {
-            await cleanup.scanEverything(force: true)
-            if cleanup.isSpaceStale { await cleanup.measureSpace() }
-        }
+        Task { await cleanup.scanEverything(force: true) }
         Task {
             await ai.wake()
             await storage.scan(using: ai)
