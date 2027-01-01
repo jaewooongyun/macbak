@@ -13,6 +13,17 @@ private enum HintFont {
     static var detail: NSFont { .preferredFont(forTextStyle: .callout) }
 }
 
+extension MemoryPressure {
+    /// What the item's changed memory icon says, in the hint and to VoiceOver; nil in normal times, when it says nothing.
+    var iconMeaning: String? {
+        switch self {
+        case .normal: nil
+        case .warning: "빠듯함"
+        case .critical: "부족함"
+        }
+    }
+}
+
 /// One part of the menu bar item in words.
 struct HintPart: Identifiable, Equatable {
     let id: MenuBarItem
@@ -47,9 +58,8 @@ struct HintPart: Identifiable, Equatable {
     }
 
     private static func memory(_ usage: MemoryUsage?) -> HintPart {
-        if let pressure = usage?.pressure, pressure != .normal {
-            return HintPart(id: .memory, name: "메모리", meaning: pressure == .critical ? "부족함" : "빠듯함", isWarning: true,
-                            detail: "큰 앱을 닫으면 나아집니다")
+        if let warning = usage?.pressure?.iconMeaning {
+            return HintPart(id: .memory, name: "메모리", meaning: warning, isWarning: true, detail: "큰 앱을 닫으면 나아집니다")
         }
         return HintPart(id: .memory, name: "메모리", meaning: "사용",
                         detail: usage.map { "\($0.physical.memoryText) 중 \($0.used.memoryText) 사용" } ?? "읽는 중입니다")
@@ -265,9 +275,9 @@ struct MenuBarHintCard: View {
 /// Shows the hint when the pointer rests on the menu bar item, on whichever display it is.
 ///
 /// `MenuBarExtra` has no hover API, and on macOS 27 the item's own windows get no pointer events: the system draws the
-/// whole menu bar in a window of its own. So this listens to pointer moves anywhere, which needs no permission for a
-/// mouse, and compares them with the item's place. Where the item is still a window of this app, those moves do not come;
-/// a tracking area on it covers that.
+/// whole menu bar in a window of its own. So this compares where the pointer is with the item's place, five times a second.
+/// Listening to every pointer move cost more than the rest of the app with its window closed: 1.42% of a core against 0.21%
+/// with the mouse moving 50 times a second, most of it the system handing the moves over (measured 2026-12-31).
 @MainActor
 @Observable
 final class MenuBarHint {
@@ -277,6 +287,8 @@ final class MenuBarHint {
     fileprivate static let canvas = CGSize(width: 680, height: 130)
     fileprivate static let fade = 0.12
     private static let delay = Duration.milliseconds(200)
+    /// Between looks for the pointer, and while it is on the item, so the hint follows it from icon to icon.
+    private static let away = Duration.milliseconds(200), near = Duration.milliseconds(50)
 
     /// What the item shows, and with it the hint.
     struct Source {
@@ -309,8 +321,6 @@ final class MenuBarHint {
     fileprivate private(set) var isShown = false
 
     @ObservationIgnored private var source: Source?
-    @ObservationIgnored private var monitors: [Any?] = []
-    @ObservationIgnored private let tracker = Tracker()
     @ObservationIgnored private var panel: NSPanel?
     /// From the pointer's arrival until it leaves.
     @ObservationIgnored private var visit: Task<Void, Never>?
@@ -318,25 +328,16 @@ final class MenuBarHint {
     /// panel closes.
     @ObservationIgnored private var isMuted = false
 
+    /// Called again whenever the label appears; only the first one starts looking.
     func start(_ source: Source) {
-        track()
-        guard monitors.isEmpty else { return }
+        guard self.source == nil else { return }
         self.source = source
-        // Moves over this app's own windows come only to the local one.
-        monitors = [NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { _ in MenuBarHint.shared.update() },
-                    NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { MenuBarHint.shared.update(); return $0 }]
-        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { MenuBarHint.shared.track() }
-        }
-    }
-
-    /// Before macOS 27 the item's windows are on screen and take the pointer themselves.
-    func track() {
         Task {
-            // They are made after the label appears, and again when a display is added or the item is put back.
-            try? await Task.sleep(for: .seconds(1))
-            for view in Self.windows.compactMap(\.contentView) where !view.trackingAreas.contains(where: { $0.owner === tracker }) {
-                view.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: tracker))
+            while true {
+                // Out of the menu bar there is nothing to point at, only its return to notice.
+                let wait = !source.settings.isShown ? .seconds(2) : visit == nil ? Self.away : Self.near
+                try? await Task.sleep(for: wait, tolerance: wait / 4)
+                update()
             }
         }
     }
@@ -354,13 +355,13 @@ final class MenuBarHint {
         return CGPoint(x: point.x, y: point.y - 0.5)
     }
 
-    /// Shows, moves or hides the hint for where the pointer is now: on every move, when the panel opens, and from `stay`.
+    /// Shows, moves or hides the hint for where the pointer is now: from `start` and `stay`, and when the panel opens.
     /// - Parameter measures: measures the item again even when its window has not changed.
     func update(measures: Bool = false) {
         let point = Self.pointer
         // The window stays in place when the item is taken out of the menu bar.
-        guard let window = Self.windows.first(where: { $0.frame.contains(point) }), let screen = window.screen?.frame,
-              let source, source.settings.isShown else {
+        guard let source, source.settings.isShown, let window = Self.windows.first(where: { $0.frame.contains(point) }),
+              let screen = window.screen?.frame else {
             isMuted = false
             visit?.cancel()
             visit = nil
@@ -387,9 +388,8 @@ final class MenuBarHint {
         }
     }
 
-    /// Looks again while the pointer is on the item. No move tells when the item changes or goes under a resting pointer,
-    /// when the menu bar slides in or away over a full-screen app, or when the pointer goes to a window of this app that
-    /// does not ask for moves.
+    /// Shows the hint once the pointer has rested on the item, and then follows what is too much for every look: the item's
+    /// widths, and the menu bar sliding in or away over a full-screen app.
     private func stay() async {
         while true {
             try? await Task.sleep(for: Self.delay)
@@ -459,12 +459,6 @@ final class MenuBarHint {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         panel.contentView = NSHostingView(rootView: content)
         return panel
-    }
-
-    private final class Tracker: NSResponder {
-        override func mouseEntered(with event: NSEvent) { MenuBarHint.shared.update() }
-        override func mouseMoved(with event: NSEvent) { MenuBarHint.shared.update() }
-        override func mouseExited(with event: NSEvent) { MenuBarHint.shared.update() }
     }
 }
 

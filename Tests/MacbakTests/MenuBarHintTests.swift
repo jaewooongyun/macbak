@@ -137,3 +137,177 @@ private func week(_ used: Double) -> UsageWindow { UsageWindow(minutes: 10_080, 
     #expect(part("AI", "5시간 한도", "").labelWidth > part("AI", nil, "").labelWidth)
     #expect(part("AI", nil, "5시간 한도의 41% 사용").detailWidth > 100)
 }
+
+/// The picture is drawn anew only when what the item shows changes. Taken out of the menu bar the item draws nothing, and
+/// put back it shows what is so by then.
+@MainActor @Test func menuBarPictureChangesOnlyWithWhatItShows() async throws {
+    let system = SystemMonitor(), settings = MenuBarSettings(defaults: nil)
+    let usage = AIUsage.fixture(claude: [.windows([short(41)])], codex: [])
+    settings.content = MenuBarContent(memory: false, ai: true)
+    let picture = MenuBarPicture(MenuBarHint.Source(system: system, settings: settings, usage: usage))
+    /// Until the look that a change asked for is over: it was queued on the main actor before this.
+    func settle() async { await Task { @MainActor in }.value }
+    func read(_ used: Double) { usage.apply(.windows([short(used)]), to: "claude-code") }
+
+    picture.start()
+    #expect(picture.text == "Macbak, Claude 5시간 41% 사용")
+    let first = picture.image
+    // New memory readings, which this item does not show, the same limit again, and the label appearing again.
+    for _ in 0..<3 {
+        system.refreshAll()
+        read(41)
+        picture.start()
+        await settle()
+    }
+    #expect(picture.image === first)
+
+    // Two changes before the look: the later one shows. Then another, so it still waits for the next.
+    read(42)
+    read(43)
+    await settle()
+    #expect(picture.image !== first && picture.text == "Macbak, Claude 5시간 43% 사용")
+    read(44)
+    await settle()
+    #expect(picture.text == "Macbak, Claude 5시간 44% 사용")
+
+    let last = picture.image
+    settings.isShown = false
+    read(45)
+    await settle()
+    #expect(picture.image === last)
+    settings.isShown = true
+    await settle()
+    #expect(picture.image !== last && picture.text == "Macbak, Claude 5시간 45% 사용")
+}
+
+/// One picture, each thing a person can choose changed in turn, and then the memory reading: a new drawing every time.
+@MainActor @Test func menuBarPictureFollowsEveryChoice() async throws {
+    let disk = DiskUsage(name: "Mac", total: 995_000_000_000, available: 528_000_000_000, availableNow: 500_000_000_000)
+    let system = SystemMonitor.fixture(cpu: 0.37, memory: memory(.critical), disk: disk), settings = MenuBarSettings(defaults: nil)
+    let usage = AIUsage.fixture(claude: [.windows([short(41)])], codex: [.windows([short(12)])])
+    settings.content = MenuBarContent(memory: true, ai: true)
+    let picture = MenuBarPicture(MenuBarHint.Source(system: system, settings: settings, usage: usage))
+    picture.start()
+    var last = picture.image
+    func redraws(_ change: () -> Void) async -> Bool {
+        change()
+        await Task { @MainActor in }.value
+        defer { last = picture.image }
+        return picture.image !== last
+    }
+    #expect(await redraws { settings.content.disk = true })
+    #expect(await redraws { settings.content.value = false })
+    #expect(await redraws { settings.content.value = true })
+    #expect(await redraws { settings.content.graph.toggle() })
+    #expect(picture.text.contains("Claude 5시간 41% 사용"))
+    let other = try #require(usage.accounts.last)
+    #expect(await redraws { settings.content.aiAccount = other.id })
+    #expect(picture.text.contains("\(other.name) 5시간 12% 사용"))
+    for part in [\MenuBarContent.cpu, \.memory, \.ai] {
+        #expect(await redraws { settings.content[keyPath: part].toggle() })
+        #expect(await redraws { settings.content[keyPath: part].toggle() })
+    }
+    #expect(await !redraws {})
+    // This Mac's own memory, not the fixture's critical one; its disk comes later.
+    #expect(await redraws { system.refreshAll() })
+}
+
+/// A memory reading that wavers around the edge between two percents leaves the item as it is; one well past the edge, or far
+/// away, shows at once.
+@MainActor @Test func menuBarMemoryHoldsAtAnEdge() async throws {
+    func reading(_ percent: Double) -> MemoryUsage {
+        MemoryUsage(physical: 100_000, app: UInt64(percent * 1000), wired: 0, compressed: 0, cached: 0, free: 0, swapUsed: 0, swapTotal: 0, pressure: .normal)
+    }
+    let system = SystemMonitor.fixture(cpu: 0, memory: reading(60.4), disk: DiskUsage(name: "Mac", total: 2, available: 1, availableNow: 1))
+    let picture = MenuBarPicture(MenuBarHint.Source(system: system, settings: MenuBarSettings(defaults: nil), usage: AIUsage.fixture(claude: [], codex: [])))
+    picture.start()
+    var last = picture.image
+    for (percent, shown) in [(60.4, 60), (60.6, 60), (60.7, 60), (60.8, 61), (60.4, 61), (60.3, 61), (60.2, 60), (85.3, 85), (100, 100), (99.4, 100), (99.2, 99)] {
+        let before = system.memoryShare
+        system.take(reading(percent))
+        await Task { @MainActor in }.value
+        #expect(system.memory == reading(percent) && picture.text == "Macbak, 메모리 \(shown)% 사용", "\(percent)")
+        #expect((picture.image === last) == (system.memoryShare == before), "\(percent)")
+        last = picture.image
+    }
+    // This Mac's own memory, which is never near 1%.
+    system.take(reading(1))
+    system.refreshAll()
+    let share = try #require(system.memoryShare), used = try #require(system.memory?.usedFraction)
+    #expect(share > 0.02 && abs(share - used) <= 0.0075)
+}
+
+/// Every value the item shows is in the drawing and in the picture, at the precision that shows.
+@MainActor @Test func menuBarDrawsEveryValueItShows() throws {
+    let usage = AIUsage.fixture(claude: [], codex: [])
+    func system(cpu: Double = 0.4, free: Int64 = 600, pressure: MemoryPressure = .normal) -> SystemMonitor {
+        .fixture(cpu: cpu, memory: memory(pressure), disk: DiskUsage(name: "Mac", total: 2_000_000_000_000, available: free * 1_000_000_000,
+                                                                    availableNow: free * 1_000_000_000))
+    }
+    func content(value: Bool = true, graph: Bool = true) -> MenuBarContent {
+        MenuBarContent(cpu: true, memory: false, disk: true, value: value, graph: graph)
+    }
+    func drawing(cpu: Double = 0.4, free: Int64 = 600, value: Bool = true, graph: Bool = true) -> MenuBarGlyph.Drawing {
+        .init(content(value: value, graph: graph), system: system(cpu: cpu, free: free), usage: usage)
+    }
+    #expect(drawing().parts.map(\.text) == ["40%", "600GB"] && drawing().parts.map(\.share) == [0.4, 0.7])
+    #expect(drawing(value: false).parts.map(\.text) == [nil, nil] && drawing(graph: false).parts.map(\.share) == [0.4, nil])
+    #expect([999, 1_000, 1_240].map { drawing(free: $0).parts[1].text } == ["999GB", "1.0TB", "1.2TB"])
+    // Too little to see, and enough to.
+    #expect(drawing(cpu: 0.401) == drawing() && drawing(cpu: 0.41) != drawing())
+
+    let quiet = MenuBarGlyph.image(of: drawing(cpu: 0.1, value: false))
+    #expect(try ink(MenuBarGlyph.image(of: drawing(cpu: 0.9, value: false))) > ink(quiet) * 1.05, "the ring fills")
+    #expect(try ink(MenuBarGlyph.image(of: drawing(cpu: 0.1, free: 100, value: false))) > ink(quiet) * 1.05, "the bar fills")
+    // The memory part: its icon tells of pressure, and its graph draws the readings there are.
+    func memoryPart(_ system: SystemMonitor) -> MenuBarGlyph.Drawing { .init(MenuBarContent(value: false, graph: true), system: system, usage: usage) }
+    let usual = memoryPart(system())
+    #expect(usual.parts[0].symbol == "memorychip" && usual.parts[0].levels.count == 30)
+    #expect(try ink(MenuBarGlyph.image(of: usual)) > ink(MenuBarGlyph.image(of: memoryPart(SystemMonitor()))) * 1.05)
+    #expect(memoryPart(system(pressure: .warning)).parts[0].symbol == MemoryPressure.warning.symbol)
+    func widths(value: Bool) -> [CGFloat] {
+        MenuBarGlyph.widths(of: [.cpu, .disk], in: content(value: value), system: system(), usage: usage)
+    }
+    #expect(zip(widths(value: true), widths(value: false)).allSatisfy { $0 > $1 + 15 }, "each number has its room")
+    // As sharp as the sharpest display.
+    let sharp = drawing(), image = MenuBarGlyph.image(of: sharp)
+    #expect(image.representations.first?.pixelsWide == Int((image.size.width * sharp.scale).rounded(.up)))
+}
+
+/// VoiceOver says what the hint says of the same item, and nothing of a normal pressure.
+@MainActor @Test func menuBarSpeaksTheHintsWords() {
+    let disk = DiskUsage(name: "Mac", total: 995_000_000_000, available: 528_000_000_000, availableNow: 500_000_000_000)
+    let content = MenuBarContent(memory: true, disk: true, ai: true)
+    let usage = AIUsage.fixture(claude: [.windows([short(28), week(85)])], codex: [])
+    func spoken(_ pressure: MemoryPressure?) -> String {
+        MenuBarGlyph.accessibilityText(for: content, system: .fixture(cpu: 0.37, memory: memory(pressure), disk: disk), usage: usage)
+    }
+    let bar = MenuBarContent(memory: false, disk: true, value: false, graph: true)
+    let used = HintPart.all(for: bar, memory: nil, disk: disk, account: nil)[0].detail
+    #expect(used.hasSuffix("467 GB 사용"))
+    #expect(MenuBarGlyph.accessibilityText(for: bar, system: .fixture(cpu: 0, memory: memory(nil), disk: disk), usage: usage) == "Macbak, 디스크 467 GB 사용")
+    let rest = " · 디스크 528 GB 남음 · Claude 5시간 28% 사용 · Claude 주간 85% 사용, 곧 한도"
+    #expect(spoken(.normal) == "Macbak, 메모리 60% 사용" + rest)
+    #expect(spoken(nil) == spoken(.normal))
+    for pressure in [MemoryPressure.warning, .critical] {
+        let hint = HintPart.all(for: content, memory: memory(pressure), disk: disk, account: nil)[0]
+        #expect(spoken(pressure) == "Macbak, 메모리 60% 사용, \(hint.meaning ?? "")" + rest)
+    }
+    #expect(MemoryPressure.warning.iconMeaning == "빠듯함" && MemoryPressure.critical.iconMeaning == "부족함")
+
+    /// The hint's part and VoiceOver's sentence for one account, without the number, whose hint tells the reset too.
+    func both(_ window: UsageWindow, thenFails: Bool = false) -> (hint: HintPart, spoken: String) {
+        let usage = AIUsage.fixture(claude: [.windows([window])] + (thenFails ? [.unreadable] : []), codex: [])
+        let content = MenuBarContent(memory: false, ai: true, value: false)
+        return (HintPart.all(for: content, memory: nil, disk: nil, account: usage.menuBarAccount(nil), now: .now)[0],
+                MenuBarGlyph.accessibilityText(for: content, system: SystemMonitor(), usage: usage))
+    }
+    for (used, meaning) in [(82.0, "곧 한도"), (100, "한도 끝")] {
+        // Half a minute more, so that both read the same minute.
+        let (hint, spoken) = both(UsageWindow(minutes: 300, used: used, resetsAt: .now + 3_090))
+        #expect(hint.meaning == meaning && hint.detail == "51분 뒤 리셋")
+        #expect(spoken == "Macbak, Claude 5시간 \(Int(used))% 사용, \(meaning), \(hint.detail)")
+    }
+    let old = both(short(41), thenFails: true)
+    #expect(old.hint.detail == "이전에 읽은 값입니다" && old.spoken == "Macbak, Claude 5시간 41% 사용, 이전에 읽은 값")
+}

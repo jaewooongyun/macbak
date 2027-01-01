@@ -94,20 +94,98 @@ final class MenuBarSettings {
 ///   Drawing in black and marking the image as a template lets the menu bar tint it for light, dark and highlighted states.
 @MainActor
 enum MenuBarGlyph {
-    static let graphSamples = 30
+    nonisolated static let graphSamples = 30
     /// Between the item's parts.
     nonisolated static let spacing: CGFloat = 8
 
+    /// What the picture is drawn from, at the precision it shows: two equal ones look the same.
+    struct Drawing: Equatable {
+        struct Part: Equatable {
+            let item: MenuBarItem
+            var symbol = ""
+            /// The number beside the symbol; nil with values off.
+            var text: String?
+            /// How full the CPU ring or the disk bar is, 0...1; nil for a ring before any reading, and for no bar.
+            var share: Double?
+            /// The memory graph's, 0...1.
+            var levels: [Double] = []
+            var isStale = false
+        }
+
+        let parts: [Part]
+        let showsGraph: Bool
+        /// The item shows on every display's menu bar, so it is drawn for the sharpest one.
+        let scale: CGFloat
+
+        /// - Parameter part: this part alone.
+        @MainActor
+        init(_ content: MenuBarContent, only part: MenuBarItem? = nil, system: SystemMonitor, usage: AIUsage) {
+            let account = content.ai ? usage.menuBarAccount(content.aiAccount) : nil
+            /// A value waiting for its first reading shows a dash.
+            func number(_ text: String?) -> String? { content.value ? text ?? "–" : nil }
+            /// To a percent, so a change too small to see draws nothing.
+            func whole(_ share: Double) -> Double { (min(share, 1) * 100).rounded() / 100 }
+
+            parts = (part.map { [$0] } ?? content.items(account: account)).compactMap { item in
+                switch item {
+                case .cpu:
+                    let load = system.vitals?.cpu
+                    return Part(item: item, text: number(load.map { ($0 * 100).percentText }), share: load.map(whole))
+                case .memory:
+                    let memory = system.memory
+                    let physical = Double(memory?.physical ?? 0)
+                    // Pressure changes the symbol itself, since a template image cannot carry color.
+                    return Part(item: item, symbol: memory?.pressure.map { $0 == .normal ? "memorychip" : $0.symbol } ?? "memorychip",
+                                text: number(system.memoryShare?.formatted(.percent.precision(.fractionLength(0)))),
+                                levels: content.graph && physical > 0 ? system.history.suffix(graphSamples).map { whole(Double($0.used) / physical) } : [])
+                case .disk:
+                    let disk = system.disk
+                    return Part(item: item, symbol: "internaldrive", text: number(disk.map { Self.compactBytes($0.available) }),
+                                share: content.graph ? whole(disk?.usedFraction ?? 0) : nil)
+                case .ai:
+                    // The account's shortest window (5시간), which a longer one near its limit never replaces: the bubble
+                    // warns of it.
+                    guard let account, let main = account.main else { return nil }
+                    return Part(item: item, symbol: account.menuBarSymbol, text: number(main.menuBarText()), isStale: account.isStale)
+                case .app:
+                    return Part(item: item, symbol: "waveform.path.ecg")
+                }
+            }
+            showsGraph = content.graph
+            scale = NSScreen.screens.map(\.backingScaleFactor).max() ?? 2
+        }
+
+        /// "479GB" or "1.2TB": no space, so the menu bar item stays narrow.
+        private static func compactBytes(_ bytes: Int64) -> String {
+            let gb = Double(bytes) / 1_000_000_000
+            return gb >= 1000
+                ? (gb / 1000).formatted(.number.precision(.fractionLength(1))) + "TB"
+                : gb.formatted(.number.precision(.fractionLength(0))) + "GB"
+        }
+    }
+
     /// - Parameter part: draws this part alone.
     static func image(for content: MenuBarContent, only part: MenuBarItem? = nil, system: SystemMonitor, usage: AIUsage) -> NSImage {
-        let account = content.ai ? usage.menuBarAccount(content.aiAccount) : nil
-        let renderer = ImageRenderer(content: GlyphView(items: part.map { [$0] } ?? content.items(account: account),
-                                                        content: content, cpu: system.vitals?.cpu,
-                                                        memory: system.memory, disk: system.disk, history: system.history,
-                                                        usage: account))
-        // The item shows on every display's menu bar, so render for the sharpest one.
-        renderer.scale = NSScreen.screens.map(\.backingScaleFactor).max() ?? 2
-        let image = renderer.nsImage ?? NSImage(systemSymbolName: "waveform.path.ecg", accessibilityDescription: nil) ?? NSImage()
+        image(of: Drawing(content, only: part, system: system, usage: usage))
+    }
+
+    static func image(of drawing: Drawing) -> NSImage {
+        let renderer = ImageRenderer(content: GlyphView(drawing: drawing))
+        let scale = drawing.scale
+        renderer.scale = scale
+        // Into a plain bitmap: `nsImage` draws through graphics buffers, which took 114 MB more memory each time (measured
+        // 2026-12-31).
+        var drawn: NSImage?
+        renderer.render(rasterizationScale: scale) { size, draw in
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let context = CGContext(data: nil, width: Int((size.width * scale).rounded(.up)), height: Int((size.height * scale).rounded(.up)),
+                                          bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return }
+            context.scaleBy(x: scale, y: scale)
+            draw(context)
+            drawn = context.makeImage().map { NSImage(cgImage: $0, size: size) }
+        }
+        let image = drawn ?? NSImage(systemSymbolName: "waveform.path.ecg", accessibilityDescription: nil) ?? NSImage()
         image.isTemplate = true
         return image
     }
@@ -117,54 +195,49 @@ enum MenuBarGlyph {
         parts.map { image(for: content, only: $0, system: system, usage: usage).size.width }
     }
 
+    /// What VoiceOver reads: the values, in the hint's words.
     static func accessibilityText(for content: MenuBarContent, system: SystemMonitor, usage: AIUsage) -> String {
         let memory = system.memory, disk = system.disk
         var parts: [String] = []
         if content.cpu, let cpu = system.vitals?.cpu {
             parts.append("CPU \((cpu * 100).percentText)")
         }
-        if content.memory, let memory {
-            let percent = memory.usedFraction.formatted(.percent.precision(.fractionLength(0)))
-            parts.append("메모리 \(percent) 사용" + (memory.pressure.map { ", \($0.title)" } ?? ""))
+        if content.memory, let memory, let share = system.memoryShare {
+            let percent = share.formatted(.percent.precision(.fractionLength(0)))
+            parts.append("메모리 \(percent) 사용" + (memory.pressure?.iconMeaning.map { ", \($0)" } ?? ""))
         }
         if content.disk, let disk {
-            parts.append("디스크 \(disk.available.diskText) 사용 가능")
+            // The bar alone fills with what is used.
+            parts.append(content.graph && !content.value ? "디스크 \(disk.used.diskText) 사용" : "디스크 \(disk.available.diskText) 남음")
         }
         if content.ai, let account = usage.menuBarAccount(content.aiAccount), let main = account.main {
             // Then the windows the bubble's mark is about, since the number does not name them.
             for window in [main] + account.windows.dropFirst().filter(\.isNearLimit) {
                 var text = "\(account.name) \(window.name) \(window.used.percentText) 사용"
                 if window.isNearLimit {
-                    text += (window.isAtLimit ? ", 한도 도달" : ", 한도 가까움") + (window.resetText().map { ", \($0)" } ?? "")
+                    text += (window.isAtLimit ? ", 한도 끝" : ", 곧 한도") + (window.resetText().map { ", \($0)" } ?? "")
                 }
-                parts.append(account.isStale ? text + ", 오래된 값" : text)
+                parts.append(account.isStale ? text + ", 이전에 읽은 값" : text)
             }
         }
         return parts.isEmpty ? "Macbak" : "Macbak, " + parts.joined(separator: " · ")
     }
 
     private struct GlyphView: View {
-        let items: [MenuBarItem]
-        let content: MenuBarContent
-        /// The whole Mac's CPU, 0...1; nil before two readings.
-        let cpu: Double?
-        let memory: MemoryUsage?
-        let disk: DiskUsage?
-        let history: [MemorySample]
-        let usage: UsageAccount?
+        let drawing: Drawing
 
         /// The system menu bar font (13pt on macOS 27), so the item matches neighbouring text items.
         private let font = Font(NSFont.menuBarFont(ofSize: 0) as CTFont).monospacedDigit()
 
         var body: some View {
             HStack(spacing: MenuBarGlyph.spacing) {
-                ForEach(items, id: \.self) { item in
-                    switch item {
-                    case .cpu: cpuSegment
-                    case .memory: memorySegment
-                    case .disk: diskSegment
-                    case .ai: if let usage, let main = usage.main { usageSegment(usage, main) }
-                    case .app: Image(systemName: "waveform.path.ecg")
+                ForEach(drawing.parts, id: \.item) { part in
+                    switch part.item {
+                    case .cpu: cpuSegment(part)
+                    case .memory: memorySegment(part)
+                    case .disk: diskSegment(part)
+                    case .ai: usageSegment(part)
+                    case .app: Image(systemName: part.symbol)
                     }
                 }
             }
@@ -174,58 +247,43 @@ enum MenuBarGlyph {
             .fixedSize()
         }
 
-        private var cpuSegment: some View {
+        private func cpuSegment(_ part: Drawing.Part) -> some View {
             // The ring is the item's icon, so it shows whatever the value and graph settings are.
             HStack(spacing: 3) {
-                LoadRing(load: cpu)
-                if content.value {
-                    // Left-aligned: the ring stays next to the number; the room for a third digit trails.
-                    reserved("00%", cpu.map { ($0 * 100).percentText } ?? "–", alignment: .leading)
-                }
+                LoadRing(load: part.share)
+                // Left-aligned: the ring stays next to the number; the room for a third digit trails.
+                if let text = part.text { reserved("00%", text, alignment: .leading) }
             }
         }
 
-        private var memorySegment: some View {
+        private func memorySegment(_ part: Drawing.Part) -> some View {
             HStack(spacing: 3) {
-                // Pressure changes the symbol itself, since a template image cannot carry color.
-                Image(systemName: memory?.pressure.map { $0 == .normal ? "memorychip" : $0.symbol } ?? "memorychip")
-                if content.graph {
-                    Sparkline(values: sparklineValues)
+                Image(systemName: part.symbol)
+                if drawing.showsGraph {
+                    Sparkline(values: part.levels)
                         .frame(width: 28, height: 13)
                 }
-                if content.value {
-                    reserved("00%", memory?.usedFraction.formatted(.percent.precision(.fractionLength(0))) ?? "–")
-                }
+                if let text = part.text { reserved("00%", text) }
             }
         }
 
-        private var diskSegment: some View {
+        private func diskSegment(_ part: Drawing.Part) -> some View {
             HStack(spacing: 3) {
-                Image(systemName: "internaldrive")
-                if content.graph {
-                    CapacityBar(fraction: disk?.usedFraction ?? 0)
+                Image(systemName: part.symbol)
+                if let share = part.share {
+                    CapacityBar(fraction: share)
                         .frame(width: 22, height: 10)
                 }
-                if content.value {
-                    reserved("000GB", disk.map { compactBytes($0.available) } ?? "–")
-                }
+                if let text = part.text { reserved("000GB", text) }
             }
         }
 
-        /// The account's shortest window (5시간), which a longer one near its limit never replaces: the bubble warns of it.
-        private func usageSegment(_ account: UsageAccount, _ main: UsageWindow) -> some View {
+        private func usageSegment(_ part: Drawing.Part) -> some View {
             HStack(spacing: 3) {
-                Image(systemName: account.menuBarSymbol)
-                if content.value {
-                    reserved("00%", main.menuBarText())
-                }
+                Image(systemName: part.symbol)
+                if let text = part.text { reserved("00%", text) }
             }
-            .opacity(account.isStale ? 0.45 : 1)
-        }
-
-        private var sparklineValues: [Double] {
-            guard let physical = memory?.physical, physical > 0 else { return [] }
-            return history.suffix(MenuBarGlyph.graphSamples).map { min(Double($0.used) / Double(physical), 1) }
+            .opacity(part.isStale ? 0.45 : 1)
         }
 
         /// Reserves the usual width (digits are monospaced) so the item does not shift as the number changes.
@@ -235,14 +293,6 @@ enum MenuBarGlyph {
                 Text(usual).hidden()
                 Text(text)
             }
-        }
-
-        /// "479GB" or "1.2TB": no space, so the menu bar item stays narrow.
-        private func compactBytes(_ bytes: Int64) -> String {
-            let gb = Double(bytes) / 1_000_000_000
-            return gb >= 1000
-                ? (gb / 1000).formatted(.number.precision(.fractionLength(1))) + "TB"
-                : gb.formatted(.number.precision(.fractionLength(0))) + "GB"
         }
     }
 

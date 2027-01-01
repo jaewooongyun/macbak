@@ -213,7 +213,7 @@ private func settle(_ usage: AIUsage) async {
     }
     #expect(seatUsedUp.menuBarAccount("codex")?.main?.menuBarText() == "100%")
     #expect(seatUsedUp.menuBarAccount("codex")?.menuBarSymbol == "exclamationmark.bubble.fill")
-    #expect(spoken(seatUsedUp, "codex") == "Macbak, GPT 한도 100% 사용, 한도 도달, 4일 15시간 뒤 리셋")
+    #expect(spoken(seatUsedUp, "codex") == "Macbak, GPT 한도 100% 사용, 한도 끝, 4일 15시간 뒤 리셋")
 
     // The chosen account turned off: the one still on. Not read yet: no number, never the other account's.
     seatUsedUp.setOn(false, for: "claude-code")
@@ -226,10 +226,10 @@ private func settle(_ usage: AIUsage) async {
     let weekly = AIUsage.fixture(claude: [.windows([short(12), week(91)])], codex: [])
     #expect(weekly.menuBarAccount(nil)?.main?.menuBarText() == "12%")
     #expect(weekly.menuBarAccount(nil)?.menuBarSymbol == "exclamationmark.bubble")
-    #expect(spoken(weekly) == "Macbak, Claude 5시간 12% 사용 · Claude 주간 91% 사용, 한도 가까움")
+    #expect(spoken(weekly) == "Macbak, Claude 5시간 12% 사용 · Claude 주간 91% 사용, 곧 한도")
     let usedUp = AIUsage.fixture(claude: [.windows([short(100), week(41)])], codex: [])
     #expect(usedUp.menuBarAccount(nil)?.menuBarSymbol == "exclamationmark.bubble.fill")
-    #expect(spoken(usedUp) == "Macbak, Claude 5시간 100% 사용, 한도 도달")
+    #expect(spoken(usedUp) == "Macbak, Claude 5시간 100% 사용, 한도 끝")
 }
 
 /// The chosen account is kept between launches; a Mac from before the choice has none.
@@ -243,19 +243,22 @@ private func settle(_ usage: AIUsage) async {
     #expect(MenuBarSettings(defaults: defaults).content.aiAccount == "codex")
 }
 
+/// A picture's summed opacity. Not its bytes: the edges of the same text differ slightly from one render to the next.
+func ink(_ image: NSImage) throws -> Double {
+    let pixels = try #require(image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
+    return (0..<pixels.pixelsHigh).reduce(0) { sum, y in
+        (0..<pixels.pixelsWide).reduce(sum) { $0 + Double(pixels.colorAt(x: $1, y: y)?.alphaComponent ?? 0) }
+    }
+}
+
 /// What is drawn follows the chosen account too: its number, and its fading alone.
 @MainActor @Test func usageMenuBarDrawsTheChosenAccount() throws {
     let system = SystemMonitor()
     let short = UsageReading.windows([UsageWindow(minutes: 300, used: 28, resetsAt: nil)])
     let seat = UsageReading.windows([UsageWindow(minutes: nil, used: 100, resetsAt: nil)])
-    /// The drawing's summed opacity. Not its bytes: the edges of the same text differ slightly from one render to the next.
     func ink(_ claude: [UsageReading], _ codex: [UsageReading], _ account: String) throws -> Double {
-        let image = MenuBarGlyph.image(for: MenuBarContent(memory: false, ai: true, aiAccount: account), system: system,
-                                       usage: AIUsage.fixture(claude: claude, codex: codex))
-        let pixels = try #require(image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
-        return (0..<pixels.pixelsHigh).reduce(0) { sum, y in
-            (0..<pixels.pixelsWide).reduce(sum) { $0 + Double(pixels.colorAt(x: $1, y: y)?.alphaComponent ?? 0) }
-        }
+        try MacbakTests.ink(MenuBarGlyph.image(for: MenuBarContent(memory: false, ai: true, aiAccount: account), system: system,
+                                               usage: AIUsage.fixture(claude: claude, codex: codex)))
     }
     let claude = try ink([short], [seat], "claude-code")
     #expect(try ink([short], [seat], "codex") > claude * 1.3)

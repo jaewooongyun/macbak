@@ -1,21 +1,69 @@
 import AppKit
 import SwiftUI
 
-/// Menu bar title, drawn from the user's menu bar settings. Re-rendered on every sample.
+/// The menu bar item's picture and what VoiceOver reads for it, replaced only when they change.
+///
+/// Read straight from the monitors in the label's body, they came anew every 2 seconds, and the menu bar laid the item out and
+/// drew it again on every display though it looked the same: about 1.2% of a core, of which drawing the picture was 0.1
+/// (measured 2026-12-31).
+@MainActor
+@Observable
+final class MenuBarPicture {
+    /// The usual item's symbol until the first drawing.
+    private(set) var image = NSImage(systemSymbolName: "memorychip", accessibilityDescription: nil) ?? NSImage()
+    private(set) var text = "Macbak"
+
+    let source: MenuBarHint.Source
+    @ObservationIgnored private var drawing: MenuBarGlyph.Drawing?
+    @ObservationIgnored private var isStarted = false
+
+    init(_ source: MenuBarHint.Source) { self.source = source }
+
+    /// Called again whenever the label appears; only the first one starts anything.
+    func start() {
+        guard !isStarted else { return }
+        isStarted = true
+        refresh()
+    }
+
+    /// Looks at what the item shows and waits for the next change of it. Each look registers once and is told once, so there
+    /// is never more than one waiting.
+    private func refresh() {
+        let system = source.system, settings = source.settings, usage = source.usage
+        let seen = withObservationTracking {
+            // Out of the menu bar: only its return matters.
+            guard settings.isShown else { return nil as (drawing: MenuBarGlyph.Drawing, text: String)? }
+            // Every memory reading, though its value may not show: the time left to a reset and the displays' sharpness tell
+            // of no change themselves.
+            _ = system.history
+            return (MenuBarGlyph.Drawing(settings.content, system: system, usage: usage),
+                    MenuBarGlyph.accessibilityText(for: settings.content, system: system, usage: usage))
+        } onChange: { [weak self] in
+            // Told before the value is in place.
+            Task { @MainActor in self?.refresh() }
+        }
+        guard let seen else { return }
+        if drawing != seen.drawing {
+            drawing = seen.drawing
+            image = MenuBarGlyph.image(of: seen.drawing)
+        }
+        if text != seen.text { text = seen.text }
+    }
+}
+
+/// Menu bar title, drawn from the user's menu bar settings.
 struct MenuBarLabel: View {
-    @Environment(SystemMonitor.self) private var system
-    @Environment(MenuBarSettings.self) private var settings
-    @Environment(AIUsage.self) private var usage
+    let picture: MenuBarPicture
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Image(nsImage: MenuBarGlyph.image(for: settings.content, system: system, usage: usage))
-            .accessibilityLabel(MenuBarGlyph.accessibilityText(for: settings.content, system: system, usage: usage))
+        Image(nsImage: picture.image)
+            .accessibilityLabel(picture.text)
             .onAppear {
                 if MainWindow.open == nil { MainWindow.open = openWindow }
-                MenuBarHint.shared.start(MenuBarHint.Source(system: system, settings: settings, usage: usage))
+                picture.start()
+                MenuBarHint.shared.start(picture.source)
             }
-            .onChange(of: settings.isShown) { MenuBarHint.shared.track() }
     }
 }
 

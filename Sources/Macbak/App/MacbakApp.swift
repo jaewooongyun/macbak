@@ -250,6 +250,7 @@ struct MacbakApp: App {
     @State private var cleanup: CleanupCoordinator
     @State private var runner: CleanupRunner
     @State private var menuBar: MenuBarSettings
+    @State private var picture: MenuBarPicture
     @State private var cleanupSettings: CleanupSettings
     @State private var navigation: AppNavigation
     @State private var updater: AppUpdater
@@ -311,6 +312,7 @@ struct MacbakApp: App {
         updater.github?.start()
         _updater = State(initialValue: updater)
         _usage = State(initialValue: usage)
+        _picture = State(initialValue: MenuBarPicture(MenuBarHint.Source(system: system, settings: menuBar, usage: usage)))
         _system = State(initialValue: system)
         _loop = State(initialValue: loop)
         _ai = State(initialValue: ai)
@@ -373,10 +375,7 @@ struct MacbakApp: App {
                 .environment(navigation)
                 .environment(updater)
         } label: {
-            MenuBarLabel()
-                .environment(system)
-                .environment(menuBar)
-                .environment(usage)
+            MenuBarLabel(picture: picture)
         }
         .menuBarExtraStyle(.window)
 
