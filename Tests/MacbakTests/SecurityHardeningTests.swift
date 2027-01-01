@@ -73,6 +73,19 @@ import Testing
         #expect(!PackageCheckout.isPristine(f.alarm, reprove: true))
     }
 
+    /// A folder is proven by every file in it, so one that is not a plain file leaves the whole folder unproven.
+    @Test func pristineNeedsEveryItemToBeAPlainFile() throws {
+        let f = try BrokenCheckoutTests.make()
+        defer { f.box.remove() }
+        let folder = f.document.deletingLastPathComponent()
+        #expect(PackageCheckout.isPristine(folder, reprove: true))
+        // Several, so some come after the committed file in whatever order the folder is read.
+        for name in ["a", "g", "m", "z"] {
+            try FileManager.default.createSymbolicLink(at: folder.appending(path: name), withDestinationURL: f.document)
+        }
+        #expect(!PackageCheckout.isPristine(folder, reprove: true))
+    }
+
     @Test func ignoredFolderNameStartingWithColonIsLiteral() throws {
         let box = try Sandbox()
         defer { box.remove() }

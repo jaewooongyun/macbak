@@ -340,12 +340,13 @@ enum PackageCheckout {
               let walker = FileManager.default.enumerator(at: url, includingPropertiesForKeys: keys, options: [],
                                                           errorHandler: { _, _ in unreadable = true; return false }) else { return nil }
         var files: [String] = []
-        for case let item as URL in walker {
-            if let until, ContinuousClock.now >= until { return nil }
-            guard let values = try? item.resourceValues(forKeys: Set(keys)), values.isSymbolicLink != true else { return nil }
-            if values.isRegularFile == true { files.append(item.path(percentEncoded: false)) } else if values.isDirectory != true { return nil }
+        let done = walker.forEachItem { item in
+            if let until, ContinuousClock.now >= until { return false }
+            guard let values = try? item.resourceValues(forKeys: Set(keys)), values.isSymbolicLink != true else { return false }
+            if values.isRegularFile == true { files.append(item.path(percentEncoded: false)) } else if values.isDirectory != true { return false }
+            return true
         }
-        return unreadable ? nil : files
+        return done && !unreadable ? files : nil
     }
 }
 
@@ -393,6 +394,21 @@ struct TreeFacts: Equatable, Sendable {
     func idle(at now: Date) -> TimeInterval? {
         guard isComplete, let newest else { return nil }
         return now.timeIntervalSince(newest)
+    }
+}
+
+extension FileManager.DirectoryEnumerator {
+    /// Visits every item in the order the walk gives them, until `body` returns false, and frees what each one left behind
+    /// before the next. An item's URL and values are autoreleased, and a walk of a whole home inside one task kept them all
+    /// until it ended: a scan peaked at 1.9 GB (measured 2026-12-31).
+    /// - Returns: false when `body` stopped it.
+    @discardableResult
+    func forEachItem(_ body: (URL) -> Bool) -> Bool {
+        while true {
+            let goesOn: Bool? = autoreleasepool { (nextObject() as? URL).map(body) }
+            guard let goesOn else { return true }
+            if !goesOn { return false }
+        }
     }
 }
 
@@ -449,27 +465,28 @@ enum TreeWalk {
         }
         let limit = clock.now.advanced(by: budget)
         let deadline = until.map { min(limit, $0) } ?? limit
-        for case let item as URL in walker {
+        let done = walker.forEachItem { item in
             // Checked on every item, folders included, so a tree of empty folders cannot outrun the budget.
             if clock.now >= deadline {
                 facts.gap = "시간 초과"
-                return facts
+                return false
             }
             guard let values = try? item.resourceValues(forKeys: keys) else {
                 facts.gap = "읽을 수 없음: \(item.lastPathComponent)"
-                return facts
+                return false
             }
             // Before the regular-file filter: disk images and archives are often folders (.sparsebundle, .xcarchive).
             if facts.alarm == nil, let alarm, alarm(item, values.isDirectory == true) { facts.alarm = item.lastPathComponent }
             if facts.noticed == nil, let notice, notice(item) { facts.noticed = item.lastPathComponent }
-            guard values.isSymbolicLink != true, values.isRegularFile == true else { continue }
+            guard values.isSymbolicLink != true, values.isRegularFile == true else { return true }
             guard values.contentModificationDate != nil else {
                 facts.gap = "날짜 없음: \(item.lastPathComponent)"
-                return facts
+                return false
             }
             add(values, at: item, to: &facts, cutoff: cutoff, collect: collect)
+            return true
         }
-        if let failure { facts.gap = failure }
+        if done, let failure { facts.gap = failure }
         return facts
     }
 
@@ -479,7 +496,8 @@ enum TreeWalk {
                            alarm: (@Sendable (URL, Bool) -> Bool)? = nil, notice: (@Sendable (URL) -> Bool)? = nil) -> [TreeFacts] {
         let results = OSAllocatedUnfairLock(initialState: [TreeFacts?](repeating: nil, count: urls.count))
         DispatchQueue.concurrentPerform(iterations: urls.count) { index in
-            let facts = inspect(urls[index], budget: budget, until: until, alarm: alarm, notice: notice)
+            // The walk's enumerator goes with its folder too, not when the thread's work ends.
+            let facts = autoreleasepool { inspect(urls[index], budget: budget, until: until, alarm: alarm, notice: notice) }
             results.withLock { $0[index] = facts }
         }
         return results.withLock { found in found.map { $0 ?? TreeFacts(gap: "검사하지 못함") } }

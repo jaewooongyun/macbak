@@ -38,10 +38,12 @@ extension SessionLog {
         func walk(_ folder: URL, project: String?, nestable: Bool) {
             let depth = folder.standardizedFileURL.pathComponents.count
             guard let walker = files.enumerator(at: folder, includingPropertiesForKeys: Array(allKeys), errorHandler: { _, _ in true }) else { return }
-            for case let url as URL in walker where url.pathExtension == fileExtension {
-                guard let values = try? url.resourceValues(forKeys: allKeys), values.isRegularFile == true else { continue }
+            walker.forEachItem { url in
+                guard url.pathExtension == fileExtension, let values = try? url.resourceValues(forKeys: allKeys),
+                      values.isRegularFile == true else { return true }
                 let nested = nestable && url.standardizedFileURL.pathComponents.count > depth + 1
                 visit(url, nested, project, values)
+                return true
             }
         }
 

@@ -58,17 +58,17 @@ enum FolderScanner {
         var result = FolderSize()
         guard let walker = FileManager.default.enumerator(at: url, includingPropertiesForKeys: keys, errorHandler: { _, _ in true }) else { return result }
         let deadline = Date.now.addingTimeInterval(budget)
-        for case let file as URL in walker {
-            guard let values = try? file.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
+        walker.forEachItem { file in
+            guard let values = try? file.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { return true }
             let modified = values.contentModificationDate
-            if let cutoff, let modified, modified >= cutoff { continue }
+            if let cutoff, let modified, modified >= cutoff { return true }
             result.bytes += Int64(values.totalFileAllocatedSize ?? 0)
             result.files += 1
             if let modified, modified > (result.newest ?? .distantPast) { result.newest = modified }
             if result.files % 512 == 0, Date.now > deadline {
                 result.partial = true
-                break
             }
+            return !result.partial
         }
         return result
     }

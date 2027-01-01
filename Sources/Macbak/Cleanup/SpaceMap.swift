@@ -146,7 +146,7 @@ struct SpaceMap: Sendable {
         }
         let trees = OSAllocatedUnfairLock(initialState: [Node?](repeating: nil, count: flat.count))
         DispatchQueue.concurrentPerform(iterations: flat.count) { index in
-            let tree = elsewhere[index] ? Node(url: resolved(flat[index])) : tree(of: flat[index], depth: depth, until: deadline)
+            let tree = autoreleasepool { elsewhere[index] ? Node(url: resolved(flat[index])) : tree(of: flat[index], depth: depth, until: deadline) }
             trees.withLock { $0[index] = tree }
         }
         let measured = trees.withLock { $0 }
@@ -210,8 +210,8 @@ struct SpaceMap: Sendable {
         }
         let clock = ContinuousClock()
         var late = false
-        while let item = walker.nextObject() as? URL {
-            if clock.now >= deadline { late = true; break }
+        walker.forEachItem { item in
+            if clock.now >= deadline { late = true; return false }
             let level = walker.level
             // A folder the walk could not list was the one before this item: it, and the folders above, are lower bounds.
             if failedNow {
@@ -224,9 +224,9 @@ struct SpaceMap: Sendable {
                 complete = false
                 stack[stack.count - 1].partial = true
                 walker.skipDescendants()
-                continue
+                return true
             }
-            if values.isSymbolicLink == true { continue }
+            if values.isSymbolicLink == true { return true }
             if values.isDirectory == true {
                 // Checked before the walk lists it: another volume, or a place that is not this map's to open.
                 if (values.volumeIdentifier as? NSObject).map({ !$0.isEqual(volume) }) ?? true || isGuarded(item) {
@@ -234,7 +234,7 @@ struct SpaceMap: Sendable {
                 } else if level <= depth {
                     stack.append(Frame(url: item, level: level))
                 }
-                continue
+                return true
             }
             if values.isRegularFile == true {
                 let size = Int64(values.totalFileAllocatedSize ?? 0)
@@ -242,6 +242,7 @@ struct SpaceMap: Sendable {
                 // Directly in that folder, or deeper than the kept levels (counted in the deepest kept folder).
                 stack[stack.count - 1].own += size
             }
+            return true
         }
         while stack.count > 1 { close() }
         let root = stack[0]

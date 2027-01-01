@@ -70,6 +70,52 @@ func daysAgo(_ days: Double) -> Date { Date.now.addingTimeInterval(-days * 86_40
     #expect(facts.idle(at: .now) == nil)
 }
 
+/// What an item leaves behind goes before the next one, or a scan of a whole home keeps it all; the items, their order and
+/// stopping early are those of a plain loop.
+@Test func aWalkFreesWhatEachItemLeaves() throws {
+    let box = try Sandbox()
+    defer { box.remove() }
+    for name in ["a.txt", "b/c.txt", "b/d/e.txt", "f.txt"] { try box.file("tree/" + name) }
+    let top = box.root.appending(path: "tree")
+    func walker() throws -> FileManager.DirectoryEnumerator {
+        try #require(FileManager.default.enumerator(at: top, includingPropertiesForKeys: nil))
+    }
+    var plain: [URL] = []
+    for case let item as URL in try walker() { plain.append(item) }
+
+    weak var left: NSObject?
+    var seen: [URL] = [], kept = 0
+    #expect(try walker().forEachItem { item in
+        if left != nil { kept += 1 }
+        let object = NSObject()
+        left = object
+        _ = Unmanaged.passRetained(object).autorelease()
+        seen.append(item)
+        return true
+    })
+    #expect(seen == plain && plain.count == 6)
+    #expect(kept == 0)
+
+    var asked = 0
+    #expect(try !walker().forEachItem { _ in asked += 1; return asked < 2 })
+    #expect(asked == 2)
+}
+
+/// The counts on the AI screens go to the end of a folder: folders and other files between the counted ones are passed over.
+@Test func aiLogsAndFoldersAreCountedToTheEnd() throws {
+    let box = try Sandbox()
+    defer { box.remove() }
+    for name in ["a.jsonl", "b/notes.txt", "b/sub/c.jsonl", "d.txt", "e/f/g.jsonl", "h.jsonl"] {
+        try box.file("logs/one/" + name, bytes: 5_000, modified: daysAgo(name == "h.jsonl" ? 0 : 10))
+    }
+    let stats = SessionLog(root: "logs", fileExtension: "jsonl", layout: .perProject(folder: "")).stats(home: box.root, now: .now)
+    #expect(stats.logs == 2 && stats.nestedLogs == 2 && stats.projects == 1 && stats.within5m == 1)
+    let logs = box.root.appending(path: "logs")
+    let all = FolderScanner.size(of: logs), old = FolderScanner.size(of: logs, modifiedBefore: daysAgo(5))
+    #expect(all.files == 6 && old.files == 5 && !all.partial)
+    #expect(all.bytes == old.bytes / 5 * 6)
+}
+
 @Test func treeWalkOverItsBudgetCannotTell() throws {
     let box = try Sandbox()
     defer { box.remove() }

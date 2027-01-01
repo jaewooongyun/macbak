@@ -37,14 +37,14 @@ import Testing
         let box = try Sandbox()
         defer { box.remove() }
         for place in ["Library/x/app", ".Trash/app", "Documents/app", "Desktop/app", "Downloads/app", "Pictures/app", ".cache/app",
-                      "dev/Tool.app/Contents/app", "dev/p/.git/app", "dev/p/node_modules/app", "dev/p/SourcePackages/app"] {
+                      "dev/Tool.app/Contents/app", "dev/p/.git/app", "dev/p/node_modules/app", "dev/p/SourcePackages/app", "dev/Jamf/app"] {
             try Self.derivedData(box, place)
         }
         let target = try Self.derivedData(box, "elsewhere-real/app")
         _ = try box.link("dev/linked", to: target.deletingLastPathComponent())
         let found = ProjectDiscovery.walk(home: box.root)
         #expect(found.derivedData.map(\.path) == [target.path])
-        #expect(found.skipped.contains("링크 1곳") && found.skipped.contains("앱 번들 1곳"))
+        #expect(found.skipped.contains("링크 1곳") && found.skipped.contains("앱 번들 1곳") && found.skipped.contains("보안 소프트웨어 1곳"))
         #expect(found.skipped.contains { $0.hasPrefix("~/Library") } && found.skipped.contains("휴지통") && found.skipped.contains("데스크톱·문서·다운로드(접근 권한이 필요해 건너뜀)"))
     }
 

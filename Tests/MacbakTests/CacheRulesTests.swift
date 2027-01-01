@@ -217,3 +217,29 @@ func keyCacheRules(path: String, inside: String, beside: String, tier: CacheRule
     #expect(rows["general." + PathKey.fold(".gradle/caches/modules-2")]?.verdict.status == .review)
     #expect(rows["caches." + PathKey.fold("com.example.other")]?.verdict.status == .ready)
 }
+
+/// The quick search for a `credentials` folder answers as Foundation's did, which is written out here: for every ASCII
+/// spelling, and for letters that only Foundation takes for others (`ſ` for `s`, `İ`), which keep that search.
+@Test func nameRulesAnswerAsTheirSlowForm() {
+    func slowly(_ url: URL) -> Bool {
+        let low = url.lastPathComponent.lowercased()
+        if CacheRules.alarmExtensions.contains(where: low.hasSuffix) || CacheRules.alarmNames.contains(low) { return true }
+        let folder = url.deletingLastPathComponent().path(percentEncoded: false) + "/"
+        return folder.range(of: "/credentials/", options: .caseInsensitive) != nil && !CacheRules.sourceExtensions.contains(where: low.hasSuffix)
+    }
+    let folders = ["", "credentials", "Credentials", "CREDENTIALS/deep/er", "a/credentials/b", "credentials-old", "my-credentials", "credential",
+                   "credentials.d", "credentialſ", "credentİals", "프로젝트/credentials", "프로젝트".decomposedStringWithCanonicalMapping + "/Credentials/x",
+                   "credentials/프로젝트", "프로젝트", "credentials\u{301}", "a b/credentials", "a%20b/credentials"]
+    let names = ["x.pem", "x.h", "X.CPP", "note.md", "CMakeLists.txt", "credentials", "Credentials", "credentials.json", "id_rsa", "vault.kdbx",
+                 "x", "비밀.txt", "비밀.h", "\u{301}x", "a%2Fcredentials%2Fb"]
+    var alarms = 0, quiet = 0
+    for folder in folders {
+        for name in names {
+            let url = URL(fileURLWithPath: "/nowhere/" + (folder.isEmpty ? "" : folder + "/") + name, isDirectory: false)
+            let answer = CacheRules.isAlarmName(url, isFolder: false)
+            #expect(answer == slowly(url), "\(folder)/\(name)")
+            if answer { alarms += 1 } else { quiet += 1 }
+        }
+    }
+    #expect(alarms > 80 && quiet > 80, "both answers were seen: \(alarms), \(quiet)")
+}

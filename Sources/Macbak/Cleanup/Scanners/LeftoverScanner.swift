@@ -68,41 +68,43 @@ enum MediaWalk {
         }
         let limit = clock.now.advanced(by: budget)
         let deadline = until.map { min(limit, $0) } ?? limit
-        for case let item as URL in walker {
+        let done = walker.forEachItem { item in
             if clock.now >= deadline {
                 facts.gap = "시간 초과"
-                return facts
+                return false
             }
             guard let values = try? item.resourceValues(forKeys: keys) else {
                 facts.gap = "읽을 수 없음: \(item.lastPathComponent)"
-                return facts
+                return false
             }
             let name = item.lastPathComponent
             if values.isSymbolicLink == true || CleanupRoots.isManagedSoftware(name) {
                 facts.alarm = name
-                return facts
+                return false
             }
             if values.isDirectory == true {
                 // Returned before the walk would list it.
                 if values.isPackage == true || (values.volumeIdentifier as? NSObject).map({ !$0.isEqual(volume) }) ?? true {
                     facts.alarm = name
-                    return facts
+                    return false
                 }
-                continue
+                return true
             }
-            if name == ".DS_Store", values.isRegularFile == true { continue }
+            if name == ".DS_Store", values.isRegularFile == true { return true }
             let path = item.path(percentEncoded: false)
             guard values.isRegularFile == true, isMedia(name), let modified = values.contentModificationDate,
                   let identity = FileIdentity.of(path) else {
                 facts.alarm = name
-                return facts
+                return false
             }
             let bytes = Int64(values.totalFileAllocatedSize ?? 0)
             facts.bytes += bytes
             facts.files += 1
             facts.newest = max(facts.newest ?? .distantPast, modified)
             facts.listed.append(FileStamp(path: path, identity: identity, modified: modified, bytes: bytes))
+            return true
         }
+        guard done else { return facts }
         if let failure { facts.gap = "읽을 수 없음: \(failure)" }
         // The same list whatever order the disk gave it in, so a later scan of the same files reads as the same row.
         facts.listed.sort { $0.path < $1.path }
@@ -204,8 +206,10 @@ enum LeftoverScanner {
         let judged = OSAllocatedUnfairLock(initialState: [(refusal: String?, facts: TreeFacts)?](repeating: nil, count: items.count))
         DispatchQueue.concurrentPerform(iterations: items.count) { index in
             let grant = TargetGrant(kind: items[index].1, path: items[index].0)
-            let result = judge(grant, .init(now: context.now, ages: context.ages, open: context.openFiles, borrowers: [], reprove: false,
-                                            home: context.home, deadline: context.deadline))
+            let result = autoreleasepool {
+                judge(grant, .init(now: context.now, ages: context.ages, open: context.openFiles, borrowers: [], reprove: false,
+                                   home: context.home, deadline: context.deadline))
+            }
             judged.withLock { $0[index] = result }
         }
         var found = Found()

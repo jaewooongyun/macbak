@@ -115,8 +115,14 @@ import Testing
         #expect(late.gap == "시간 초과" && late.files == 0 && calls.all.isEmpty)
         let all = TreeWalk.inspectAll([folder, folder], until: Self.past, alarm: alarm)
         #expect(all.allSatisfy { $0.gap == "시간 초과" && $0.files == 0 } && calls.all.isEmpty)
-        let cut = TreeWalk.inspect(folder, until: ContinuousClock.now.advanced(by: .milliseconds(1)))
-        #expect(cut.gap == "시간 초과" && cut.files < 3_000)
+        // The tenth item takes until the deadline, so the next one is past it however fast the disk is.
+        let until = ContinuousClock.now.advanced(by: .milliseconds(200)), asked = Seen<Bool>()
+        let cut = TreeWalk.inspect(folder, until: until, alarm: { _, _ in
+            asked.add(true)
+            while asked.all.count == 10, ContinuousClock.now < until { usleep(1_000) }
+            return false
+        })
+        #expect(cut.gap == "시간 초과" && cut.files < 10 && asked.all.count <= 10)
         let whole = TreeWalk.inspect(folder)
         #expect(whole.isComplete && whole.files == 3_000)
     }

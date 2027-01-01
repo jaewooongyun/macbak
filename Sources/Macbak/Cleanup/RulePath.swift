@@ -65,11 +65,16 @@ enum GitBoundary {
         var failed = false
         guard let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isSymbolicLinkKey], options: [],
                                                           errorHandler: { _, _ in failed = true; return false }) else { return .unknown }
-        for case let item as URL in walker {
-            if clock.now >= deadline { return .unknown }
-            if item.lastPathComponent.lowercased() == ".git" { return .workTree }
+        var found: State?
+        walker.forEachItem { item in
+            if clock.now >= deadline {
+                found = .unknown
+            } else if item.lastPathComponent.lowercased() == ".git" {
+                found = .workTree
+            }
+            return found == nil
         }
-        return failed ? .unknown : .clear
+        return found ?? (failed ? .unknown : .clear)
     }
 
     static let workTreeReason = "git 작업 트리 안에 있거나 품고 있어 지우지 않습니다"

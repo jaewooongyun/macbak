@@ -68,11 +68,13 @@ import Testing
     @Test func linksAreNotFollowedAndALateMapIsALowerBound() throws {
         let box = try Sandbox()
         defer { box.remove() }
-        let own = try box.file("dev/own.bin", bytes: 100_000)
+        // Several of each, so some files come after a link in whatever order the folder is read.
+        let own = try ["a", "g", "m", "own", "z"].map { try box.file("dev/in/\($0).bin", bytes: 100_000) }
         let away = try box.folder("away")
         try box.file("away/big.bin", bytes: 3_000_000)
         _ = try box.link("dev/linked", to: away)
-        #expect(Self.node(Self.measure(box), "dev")?.bytes == Self.allocated([own]))
+        for name in ["b", "k", "linked", "t"] { _ = try box.link("dev/in/" + name, to: away) }
+        #expect(Self.node(Self.measure(box), "dev")?.bytes == Self.allocated(own))
         let late = Self.measure(box, until: .now - .seconds(1))
         #expect(late.lowerBound)
     }

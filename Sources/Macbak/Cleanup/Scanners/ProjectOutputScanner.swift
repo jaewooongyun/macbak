@@ -144,19 +144,22 @@ enum ProjectDiscovery {
             if next >= limit || deadline.map({ ContinuousClock.now >= $0 }) == true { return (found, true) }
             let (folder, level) = queue[next]
             next += 1
-            guard let children = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys) else { continue }
-            if level > 0, children.contains(where: { $0.lastPathComponent == ".git" }) {
-                found.append(folder)
-                continue
-            }
-            guard level < depth else { continue }
-            for child in children {
-                let name = child.lastPathComponent
-                guard let values = try? child.resourceValues(forKeys: Set(keys)), values.isDirectory == true, values.isSymbolicLink != true,
-                      values.isPackage != true, let volume, (values.volumeIdentifier as? NSObject)?.isEqual(volume) == true,
-                      !name.hasPrefix("."), !opaque.contains(name), !CleanupRoots.isManagedSoftware(name),
-                      level > 0 || !SpaceMap.isPrivateSupport(name) else { continue }
-                queue.append((child, level + 1))
+            // What listing a folder leaves behind goes before the next is listed.
+            autoreleasepool {
+                guard let children = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys) else { return }
+                if level > 0, children.contains(where: { $0.lastPathComponent == ".git" }) {
+                    found.append(folder)
+                    return
+                }
+                guard level < depth else { return }
+                for child in children {
+                    let name = child.lastPathComponent
+                    guard let values = try? child.resourceValues(forKeys: Set(keys)), values.isDirectory == true, values.isSymbolicLink != true,
+                          values.isPackage != true, let volume, (values.volumeIdentifier as? NSObject)?.isEqual(volume) == true,
+                          !name.hasPrefix("."), !opaque.contains(name), !CleanupRoots.isManagedSoftware(name),
+                          level > 0 || !SpaceMap.isPrivateSupport(name) else { continue }
+                    queue.append((child, level + 1))
+                }
             }
         }
         return (found, false)
@@ -208,24 +211,19 @@ enum ProjectDiscovery {
             counts["다 보지 못한 앱 지원 폴더", default: 0] += 1
         }
 
-        while let (folder, parent) = stack.popLast() {
-            result.visited += 1
-            if result.visited > budget.items || clock.now >= walkEnd {
-                result.partial = true
-                break
-            }
+        func look(in folder: URL, parent: Int) {
             let id = nodes.count
             nodes.append(Node(url: folder, parent: parent, inTree: parent >= 0 && nodes[parent].inTree))
             // Skipped or unreadable: not known to hold captures only.
             nodes[id].other = true
-            guard let values = try? folder.resourceValues(forKeys: Set(keys)) else { continue }
+            guard let values = try? folder.resourceValues(forKeys: Set(keys)) else { return }
             // Before anything inside is read: another volume, then security software by its own name (every folder above
             // was checked when the walk reached it).
             if let homeVolume, (values.volumeIdentifier as? NSObject).map({ !$0.isEqual(homeVolume) }) ?? true {
                 counts["다른 볼륨", default: 0] += 1
-                continue
+                return
             }
-            if CleanupRoots.isManagedSoftware(folder.lastPathComponent) { counts["보안 소프트웨어", default: 0] += 1; continue }
+            if CleanupRoots.isManagedSoftware(folder.lastPathComponent) { counts["보안 소프트웨어", default: 0] += 1; return }
             if values.isPackage == true {
                 // Nothing inside a work tree: its files may be a person's source, tracked or not.
                 if SimulatorBuild.isBuild(folder) {
@@ -233,12 +231,12 @@ enum ProjectDiscovery {
                 } else {
                     counts["앱 번들", default: 0] += 1
                 }
-                continue
+                return
             }
-            if opaque.contains(folder.lastPathComponent) { continue }
+            if opaque.contains(folder.lastPathComponent) { return }
             guard let children = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys) else {
                 counts["읽지 못한 폴더", default: 0] += 1
-                continue
+                return
             }
             nodes[id].other = false
             let names = Set(children.map(\.lastPathComponent))
@@ -252,7 +250,7 @@ enum ProjectDiscovery {
                XcodeCacheScanner.workspacePath(of: folder) != nil {
                 result.derivedData.append(folder)
                 nodes[id].other = true
-                continue
+                return
             }
             // Folders go on the stack, as the walk always did. Files are told apart by name for the captures, only while the
             // folder may still hold captures only and sits in no work tree: everywhere else this costs nothing more.
@@ -276,6 +274,15 @@ enum ProjectDiscovery {
                     }
                 }
             }
+        }
+        while let (folder, parent) = stack.popLast() {
+            result.visited += 1
+            if result.visited > budget.items || clock.now >= walkEnd {
+                result.partial = true
+                break
+            }
+            // What listing a folder leaves behind goes before the next is listed.
+            autoreleasepool { look(in: folder, parent: parent) }
         }
         result.mediaFolders = mediaOnly(nodes)
         // What git ignores in each project, while time is left; a project it cannot list offers nothing.

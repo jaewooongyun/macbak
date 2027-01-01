@@ -317,9 +317,19 @@ enum CacheRules {
         if alarmExtensions.contains(where: low.hasSuffix) { return true }
         if isFolder { return alarmFolderNames.contains(low) || managed.matches(url.lastPathComponent) }
         if alarmNames.contains(low) { return true }
-        let folder = url.deletingLastPathComponent().path(percentEncoded: false) + "/"
-        guard folder.range(of: "/credentials/", options: .caseInsensitive) != nil else { return false }
+        guard isInCredentials(url) else { return false }
         return !sourceExtensions.contains(where: low.hasSuffix) && !PackageCheckout.isPristine(url, reprove: reprove, until: until)
+    }
+
+    /// Whether a folder the item is in, at any depth, is named `credentials`, without case.
+    /// - Note: Asked about nearly every file of a scan, and Foundation's search took 7.5 of the check's 8.4 µs (measured
+    ///   2026-12-31), so an ASCII path is searched with C's. That one looks at the item's own name too, which changes
+    ///   nothing: a file named `credentials` has alarmed already (`alarmNames`).
+    private static func isInCredentials(_ url: URL) -> Bool {
+        let path = url.path(percentEncoded: false)
+        if path.utf8.allSatisfy({ $0 < 0x80 }) { return strcasestr(path, "/credentials/") != nil }
+        let folder = url.deletingLastPathComponent().path(percentEncoded: false) + "/"
+        return folder.range(of: "/credentials/", options: .caseInsensitive) != nil
     }
 
     /// Names that, anywhere inside, keep a row out of the shallow clean-up (which runs without a click), though the
